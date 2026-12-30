@@ -14,8 +14,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ThermalHistoryEntity::class,
         BatterySectorObservationEntity::class,
         BatterySectorScanEntity::class,
+        BatterySurfaceScanEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class PhoneCareDatabase : RoomDatabase() {
@@ -66,6 +67,29 @@ abstract class PhoneCareDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `battery_surface_scans` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `modeName` TEXT NOT NULL,
+                        `gridCols` INTEGER NOT NULL,
+                        `gridRows` INTEGER NOT NULL,
+                        `currentBlockIndex` INTEGER NOT NULL,
+                        `runStateName` TEXT NOT NULL,
+                        `startedAtMs` INTEGER NOT NULL,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        `elapsedMs` INTEGER NOT NULL,
+                        `totalObservations` INTEGER NOT NULL,
+                        `blocksJson` TEXT NOT NULL,
+                        `summary` TEXT NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         @Volatile
         private var instance: PhoneCareDatabase? = null
 
@@ -76,7 +100,7 @@ abstract class PhoneCareDatabase : RoomDatabase() {
                     PhoneCareDatabase::class.java,
                     "phonecarecheck.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

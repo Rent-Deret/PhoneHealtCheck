@@ -26,6 +26,9 @@ data class SemanticColors(
     val heroStart: Color,
     val heroEnd: Color,
     val chartGrid: Color,
+    val minorAnomalyYellow: Color,
+    val surfacePending: Color,
+    val surfaceInsufficient: Color,
 )
 
 private val DarkSemanticColors = SemanticColors(
@@ -39,6 +42,9 @@ private val DarkSemanticColors = SemanticColors(
     heroStart = Color(0xFF0A1628),
     heroEnd = Color(0xFF0C223A),
     chartGrid = Color(0xFF1F324D),
+    minorAnomalyYellow = StatusYellowDark,
+    surfacePending = SurfacePendingDark,
+    surfaceInsufficient = SurfaceInsufficientDark,
 )
 
 private val LightSemanticColors = SemanticColors(
@@ -52,6 +58,9 @@ private val LightSemanticColors = SemanticColors(
     heroStart = Color(0xFF0B1F3A),
     heroEnd = Color(0xFF0F3558),
     chartGrid = Color(0xFFD5E0EE),
+    minorAnomalyYellow = StatusYellowLight,
+    surfacePending = SurfacePendingLight,
+    surfaceInsufficient = SurfaceInsufficientLight,
 )
 
 val LocalSemanticColors = staticCompositionLocalOf { DarkSemanticColors }

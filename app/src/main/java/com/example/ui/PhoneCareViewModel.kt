@@ -11,6 +11,7 @@ import com.example.data.local.AppPreferences
 import com.example.data.local.BatteryHistoryEntity
 import com.example.data.local.ThermalHistoryEntity
 import com.example.domain.engine.BatterySectorDiagnosticEngine
+import com.example.domain.engine.BatterySurfaceScannerEngine
 import com.example.domain.engine.DeviceCompatibilityLayer
 import com.example.domain.engine.DiagnosticCoreEngine
 import com.example.domain.model.BatteryCalibrationAnalysis
@@ -29,6 +30,11 @@ import com.example.domain.model.SectorRunState
 import com.example.domain.model.SectorScanMode
 import com.example.domain.model.SectorScanSession
 import com.example.domain.model.SectorStatus
+import com.example.domain.model.SurfaceBlockStatus
+import com.example.domain.model.SurfaceScanBlock
+import com.example.domain.model.SurfaceScanMode
+import com.example.domain.model.SurfaceScanRunState
+import com.example.domain.model.SurfaceScanSession
 import com.example.domain.model.SensorLiveReading
 import com.example.domain.model.SensorSummary
 import com.example.domain.model.StorageBenchmarkResult
@@ -99,6 +105,15 @@ data class PhoneCareUiState(
     val sectorScanMessage: String? = null,
     val compareScanAId: Long? = null,
     val compareScanBId: Long? = null,
+    // HDD-style Battery Surface Scanner (integrated inside Calibration)
+    val surfaceSession: SurfaceScanSession = BatterySurfaceScannerEngine.createNewSession(
+        mode = SurfaceScanMode.QUICK,
+        cols = BatterySurfaceScannerEngine.DEFAULT_COLS,
+        rows = BatterySurfaceScannerEngine.DEFAULT_ROWS,
+    ),
+    val selectedSurfaceBlockId: Int? = null,
+    val surfaceScanMessage: String? = null,
+    val surfaceAvailableObservations: Int = 0,
 )
 
 class PhoneCareViewModel(
@@ -124,15 +139,22 @@ class PhoneCareViewModel(
         container.diagnosticRepository.sectorScansFlow
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val surfaceScansDb: StateFlow<List<SurfaceScanSession>> =
+        container.diagnosticRepository.surfaceScansFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _uiState = MutableStateFlow(PhoneCareUiState())
     val uiState: StateFlow<PhoneCareUiState> = _uiState.asStateFlow()
 
     private var sensorJob: Job? = null
     private var micJob: Job? = null
+    private var surfaceScanJob: Job? = null
     private var lastDbPersistMs = 0L
     private var cachedSectorObservations: List<SectorObservation> = emptyList()
     private var sectorSessionAccumulatedMs: Long = 0L
     private var sectorLastResumeMs: Long? = null
+    private var surfaceAccumulatedMs: Long = 0L
+    private var surfaceLastResumeMs: Long? = null
 
     init {
         initializeHardwareSnapshot()
@@ -327,6 +349,17 @@ class PhoneCareViewModel(
             cachedSectorObservations = (listOf(obs) + cachedSectorObservations).take(1200)
             container.diagnosticRepository.recordSectorObservation(obs)
             recomputeSectorState(activeBattery = battery)
+        }
+
+        // Passive real-time collection for HDD-style Battery Surface Scanner (Standard/Extended modes)
+        val surfaceState = _uiState.value.surfaceSession
+        if (surfaceState.runState == SurfaceScanRunState.SCANNING &&
+            surfaceState.mode != SurfaceScanMode.QUICK
+        ) {
+            val obs = BatterySectorDiagnosticEngine.observationFromTelemetry(battery)
+            cachedSectorObservations = (listOf(obs) + cachedSectorObservations).take(1200)
+            container.diagnosticRepository.recordSectorObservation(obs)
+            _uiState.update { it.copy(surfaceAvailableObservations = cachedSectorObservations.size) }
         }
 
         // Persist history to Room every ~15 seconds so charts accumulate cleanly without spamming I/O
@@ -561,6 +594,316 @@ class PhoneCareViewModel(
                 )
             }
             recomputeSectorState()
+        }
+    }
+
+    // ---- HDD-style Battery Surface Scanner Controls (Calibration Stage 2) ----
+
+    private fun mergedRealObservations(): List<SectorObservation> {
+        val validDbHistory = batteryHistoryDb.value.map { h ->
+            SectorObservation(
+                sectorNumber = BatterySectorDiagnosticEngine.sectorNumberForSoc(h.percentage),
+                timestampMs = h.timestampMs,
+                percentage = h.percentage,
+                voltageMv = h.voltageMv,
+                currentMa = h.currentMa,
+                currentAvgMa = h.currentMa,
+                temperatureC = h.temperatureC,
+                chargeCounterMah = null,
+                isCharging = h.isCharging,
+                statusLabel = h.statusLabel,
+                plugTypeLabel = if (h.isCharging) "Charger" else "On Battery",
+                osHealthLabel = _uiState.value.battery?.osHealthLabel ?: "Unknown",
+                cycleCount = _uiState.value.battery?.cycleCount,
+            )
+        }
+        val combined = (cachedSectorObservations + validDbHistory)
+            .distinctBy { "${it.timestampMs / 1000L}_${it.percentage}_${it.voltageMv}_${it.currentMa}" }
+        return BatterySurfaceScannerEngine.filterValidObservations(combined)
+    }
+
+    fun setSurfaceScanMode(mode: SurfaceScanMode) {
+        if (_uiState.value.surfaceSession.runState == SurfaceScanRunState.SCANNING) return
+        _uiState.update { state ->
+            state.copy(
+                surfaceSession = state.surfaceSession.copy(mode = mode),
+                surfaceScanMessage = null,
+            )
+        }
+    }
+
+    fun setSurfaceGridSize(cols: Int, rows: Int) {
+        if (_uiState.value.surfaceSession.runState == SurfaceScanRunState.SCANNING) return
+        val current = _uiState.value.surfaceSession
+        val fresh = BatterySurfaceScannerEngine.createNewSession(
+            mode = current.mode,
+            cols = cols,
+            rows = rows,
+        )
+        surfaceAccumulatedMs = 0L
+        surfaceLastResumeMs = null
+        _uiState.update {
+            it.copy(
+                surfaceSession = fresh,
+                selectedSurfaceBlockId = null,
+                surfaceScanMessage = "Grid configured to ${cols}×${rows} (${cols * rows} virtual diagnostic blocks).",
+            )
+        }
+    }
+
+    fun selectSurfaceBlock(blockId: Int?) {
+        _uiState.update { it.copy(selectedSurfaceBlockId = blockId) }
+    }
+
+    fun startOrRestartSurfaceScan() {
+        val current = _uiState.value.surfaceSession
+        val now = System.currentTimeMillis()
+        val battery = container.batteryProvider.readSnapshot()
+        viewModelScope.launch {
+            val obs = BatterySectorDiagnosticEngine.observationFromTelemetry(battery)
+            cachedSectorObservations = (listOf(obs) + cachedSectorObservations).take(1200)
+            container.diagnosticRepository.recordSectorObservation(obs)
+
+            val fresh = BatterySurfaceScannerEngine.createNewSession(
+                mode = current.mode,
+                cols = current.cols,
+                rows = current.rows,
+                nowMs = now,
+            ).copy(
+                runState = SurfaceScanRunState.SCANNING,
+                totalObservations = mergedRealObservations().size,
+            )
+            surfaceAccumulatedMs = 0L
+            surfaceLastResumeMs = now
+            _uiState.update {
+                it.copy(
+                    battery = battery,
+                    surfaceSession = fresh,
+                    surfaceAvailableObservations = fresh.totalObservations,
+                    surfaceScanMessage = "Sequential scan started at block #1 (${fresh.cols}×${fresh.rows} grid).",
+                )
+            }
+            launchSurfaceSweepLoop()
+        }
+    }
+
+    fun resumeSurfaceScan() {
+        val current = _uiState.value.surfaceSession
+        if (current.currentBlockIndex >= current.totalBlocks) {
+            startOrRestartSurfaceScan()
+            return
+        }
+        surfaceLastResumeMs = System.currentTimeMillis()
+        _uiState.update {
+            it.copy(
+                surfaceSession = it.surfaceSession.copy(
+                    runState = SurfaceScanRunState.SCANNING,
+                    updatedAtMs = System.currentTimeMillis(),
+                ),
+                surfaceScanMessage = "Resuming sequential scan from block #${current.currentBlockIndex + 1}…",
+            )
+        }
+        launchSurfaceSweepLoop()
+    }
+
+    fun continueFromSurfaceSession(session: SurfaceScanSession) {
+        surfaceScanJob?.cancel()
+        surfaceAccumulatedMs = session.elapsedMs
+        surfaceLastResumeMs = null
+        val loaded = if (session.blocks.isEmpty()) {
+            BatterySurfaceScannerEngine.createNewSession(session.mode, session.cols, session.rows)
+        } else session
+        _uiState.update {
+            it.copy(
+                surfaceSession = loaded.copy(
+                    runState = if (loaded.currentBlockIndex >= loaded.totalBlocks) {
+                        SurfaceScanRunState.COMPLETED
+                    } else SurfaceScanRunState.PAUSED,
+                ),
+                selectedSurfaceBlockId = loaded.blocks.getOrNull(loaded.currentBlockIndex.coerceIn(0, loaded.blocks.lastIndex))?.blockId,
+                surfaceScanMessage = "Loaded saved ${loaded.mode.label} (${loaded.completedBlocks}/${loaded.totalBlocks} blocks).",
+            )
+        }
+    }
+
+    fun pauseSurfaceScan() {
+        surfaceScanJob?.cancel()
+        surfaceScanJob = null
+        val now = System.currentTimeMillis()
+        if (surfaceLastResumeMs != null) {
+            surfaceAccumulatedMs += (now - surfaceLastResumeMs!!).coerceAtLeast(0L)
+            surfaceLastResumeMs = null
+        }
+        val updated = _uiState.value.surfaceSession.let { s ->
+            val fixedBlocks = s.blocks.map {
+                if (it.status == SurfaceBlockStatus.SCANNING) it.copy(status = SurfaceBlockStatus.NOT_SCANNED) else it
+            }
+            s.copy(
+                blocks = fixedBlocks,
+                runState = SurfaceScanRunState.PAUSED,
+                elapsedMs = surfaceAccumulatedMs,
+                updatedAtMs = now,
+                summary = BatterySurfaceScannerEngine.buildSummary(s.copy(blocks = fixedBlocks)),
+            )
+        }
+        _uiState.update {
+            it.copy(
+                surfaceSession = updated,
+                surfaceScanMessage = "Scan paused at block #${updated.currentBlockIndex + 1}. Progress saved locally.",
+            )
+        }
+        persistSurfaceSession(updated)
+    }
+
+    fun stopSurfaceScan() {
+        surfaceScanJob?.cancel()
+        surfaceScanJob = null
+        val now = System.currentTimeMillis()
+        if (surfaceLastResumeMs != null) {
+            surfaceAccumulatedMs += (now - surfaceLastResumeMs!!).coerceAtLeast(0L)
+            surfaceLastResumeMs = null
+        }
+        val updated = _uiState.value.surfaceSession.let { s ->
+            val fixedBlocks = s.blocks.map {
+                if (it.status == SurfaceBlockStatus.SCANNING) it.copy(status = SurfaceBlockStatus.NOT_SCANNED) else it
+            }
+            val next = s.copy(
+                blocks = fixedBlocks,
+                runState = SurfaceScanRunState.STOPPED,
+                elapsedMs = surfaceAccumulatedMs,
+                updatedAtMs = now,
+            )
+            next.copy(summary = BatterySurfaceScannerEngine.buildSummary(next))
+        }
+        _uiState.update {
+            it.copy(
+                surfaceSession = updated,
+                surfaceScanMessage = "Scan stopped and saved (${updated.completedBlocks}/${updated.totalBlocks} blocks).",
+            )
+        }
+        persistSurfaceSession(updated)
+    }
+
+    fun deleteSurfaceScan(id: Long) {
+        viewModelScope.launch {
+            container.diagnosticRepository.deleteSurfaceScanSession(id)
+            if (_uiState.value.surfaceSession.id == id) {
+                _uiState.update {
+                    it.copy(surfaceSession = it.surfaceSession.copy(id = 0L))
+                }
+            }
+        }
+    }
+
+    private fun launchSurfaceSweepLoop() {
+        surfaceScanJob?.cancel()
+        surfaceScanJob = viewModelScope.launch {
+            while (isActive) {
+                val session = _uiState.value.surfaceSession
+                if (session.runState != SurfaceScanRunState.SCANNING) break
+                val idx = session.currentBlockIndex
+                if (idx >= session.totalBlocks) {
+                    val now = System.currentTimeMillis()
+                    if (surfaceLastResumeMs != null) {
+                        surfaceAccumulatedMs += (now - surfaceLastResumeMs!!).coerceAtLeast(0L)
+                        surfaceLastResumeMs = null
+                    }
+                    val done = session.copy(
+                        runState = SurfaceScanRunState.COMPLETED,
+                        elapsedMs = surfaceAccumulatedMs,
+                        updatedAtMs = now,
+                    ).let { it.copy(summary = BatterySurfaceScannerEngine.buildSummary(it)) }
+                    _uiState.update {
+                        it.copy(
+                            surfaceSession = done,
+                            surfaceScanMessage = "Surface scan complete: ${done.summary}",
+                        )
+                    }
+                    persistSurfaceSession(done)
+                    break
+                }
+
+                // Mark current block actively SCANNING (cyan cursor)
+                val scanningBlocks = session.blocks.toMutableList()
+                val targetBlock = scanningBlocks[idx]
+                scanningBlocks[idx] = targetBlock.copy(status = SurfaceBlockStatus.SCANNING)
+                val now = System.currentTimeMillis()
+                val elapsedNow = if (surfaceLastResumeMs != null) {
+                    surfaceAccumulatedMs + (now - surfaceLastResumeMs!!).coerceAtLeast(0L)
+                } else surfaceAccumulatedMs
+
+                _uiState.update {
+                    it.copy(
+                        surfaceSession = session.copy(
+                            blocks = scanningBlocks,
+                            elapsedMs = elapsedNow,
+                            updatedAtMs = now,
+                        ),
+                    )
+                }
+
+                // Real step pacing: fast sequential sweep in QUICK mode, deliberate real sampling in STANDARD/EXTENDED
+                val stepDelayMs = when (session.mode) {
+                    SurfaceScanMode.QUICK -> 22L
+                    SurfaceScanMode.STANDARD -> 140L
+                    SurfaceScanMode.EXTENDED -> 220L
+                }
+                delay(stepDelayMs)
+
+                // Re-read real observations and evaluate this exact virtual window block
+                val validObs = mergedRealObservations()
+                val windowObs = BatterySurfaceScannerEngine.observationsForWindowBlock(
+                    block = targetBlock,
+                    totalBlocks = session.totalBlocks,
+                    validObservations = validObs,
+                )
+                val evaluatedBlock = BatterySurfaceScannerEngine.evaluateBlock(
+                    block = targetBlock,
+                    windowObservations = windowObs,
+                    nowMs = System.currentTimeMillis(),
+                )
+
+                val currentAfterDelay = _uiState.value.surfaceSession
+                if (currentAfterDelay.runState != SurfaceScanRunState.SCANNING) break
+
+                val updatedBlocks = currentAfterDelay.blocks.toMutableList()
+                updatedBlocks[idx] = evaluatedBlock
+                val afterNow = System.currentTimeMillis()
+                val afterElapsed = if (surfaceLastResumeMs != null) {
+                    surfaceAccumulatedMs + (afterNow - surfaceLastResumeMs!!).coerceAtLeast(0L)
+                } else surfaceAccumulatedMs
+
+                val nextSession = currentAfterDelay.copy(
+                    blocks = updatedBlocks,
+                    currentBlockIndex = idx + 1,
+                    totalObservations = validObs.size,
+                    elapsedMs = afterElapsed,
+                    updatedAtMs = afterNow,
+                ).let { it.copy(summary = BatterySurfaceScannerEngine.buildSummary(it)) }
+
+                _uiState.update {
+                    it.copy(
+                        surfaceSession = nextSession,
+                        surfaceAvailableObservations = validObs.size,
+                    )
+                }
+
+                // Persist checkpoint every 20 blocks (1 full row) so unexpected exits don't lose progress
+                if ((idx + 1) % session.cols == 0) {
+                    persistSurfaceSession(nextSession)
+                }
+            }
+        }
+    }
+
+    private fun persistSurfaceSession(session: SurfaceScanSession) {
+        viewModelScope.launch {
+            val savedId = container.diagnosticRepository.upsertSurfaceScanSession(session)
+            if (session.id == 0L) {
+                _uiState.update {
+                    it.copy(surfaceSession = it.surfaceSession.copy(id = savedId))
+                }
+            }
         }
     }
 
@@ -838,6 +1181,8 @@ class PhoneCareViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        surfaceScanJob?.cancel()
+        surfaceScanJob = null
         stopSensorObservation()
         stopMicrophoneTest()
         if (_uiState.value.isFlashlightOn) {

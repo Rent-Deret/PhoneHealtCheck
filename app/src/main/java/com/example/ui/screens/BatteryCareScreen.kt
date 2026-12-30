@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -32,8 +35,8 @@ import com.example.R
 import com.example.data.local.AppPreferences
 import com.example.data.local.BatteryHistoryEntity
 import com.example.domain.model.DataSourceType
-import com.example.domain.model.SectorScanMode
-import com.example.domain.model.SectorScanSession
+import com.example.domain.model.SurfaceScanMode
+import com.example.domain.model.SurfaceScanSession
 import com.example.ui.PhoneCareUiState
 import com.example.ui.components.DisclaimerBanner
 import com.example.ui.components.MetricReadoutRow
@@ -51,21 +54,20 @@ fun BatteryCareScreen(
     state: PhoneCareUiState,
     preferences: AppPreferences,
     historyDb: List<BatteryHistoryEntity>,
-    sectorScansDb: List<SectorScanSession> = emptyList(),
-    onSelectSectorMode: (SectorScanMode) -> Unit = {},
-    onStartSectorScan: () -> Unit = {},
-    onPauseSectorScan: () -> Unit = {},
-    onResumeSectorScan: () -> Unit = {},
-    onStopSectorScan: () -> Unit = {},
-    onSaveSectorScan: () -> Unit = {},
-    onSelectSector: (Int) -> Unit = {},
-    onDeleteSectorScan: (Long) -> Unit = {},
-    onToggleCompareSectorScan: (Long) -> Unit = {},
-    onClearSectorObservations: () -> Unit = {},
+    surfaceScansDb: List<SurfaceScanSession> = emptyList(),
+    onSelectSurfaceMode: (SurfaceScanMode) -> Unit = {},
+    onSelectSurfaceGridSize: (Int, Int) -> Unit = { _, _ -> },
+    onStartOrRestartSurfaceScan: () -> Unit = {},
+    onPauseSurfaceScan: () -> Unit = {},
+    onResumeSurfaceScan: () -> Unit = {},
+    onStopSurfaceScan: () -> Unit = {},
+    onSelectSurfaceBlock: (Int?) -> Unit = {},
+    onContinueSurfaceSession: (SurfaceScanSession) -> Unit = {},
+    onDeleteSurfaceScan: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Monitor", "Calibration", "History", "Scanner")
+    val tabs = listOf("Monitor", "Calibration", "History")
     val battery = state.battery
     val semantic = PhoneCareColors.semantic
 
@@ -79,26 +81,6 @@ fun BatteryCareScreen(
                     text = { Text(title, maxLines = 1) },
                 )
             }
-        }
-
-        if (selectedTab == 3) {
-            BatterySectorScannerContent(
-                state = state,
-                preferences = preferences,
-                savedScans = sectorScansDb,
-                onSelectMode = onSelectSectorMode,
-                onStartScan = onStartSectorScan,
-                onPauseScan = onPauseSectorScan,
-                onResumeScan = onResumeSectorScan,
-                onStopScan = onStopSectorScan,
-                onSaveScan = onSaveSectorScan,
-                onSelectSector = onSelectSector,
-                onDeleteScan = onDeleteSectorScan,
-                onToggleCompareScan = onToggleCompareSectorScan,
-                onClearObservations = onClearSectorObservations,
-                modifier = Modifier.fillMaxSize(),
-            )
-            return@Column
         }
 
         LazyColumn(
@@ -274,8 +256,135 @@ fun BatteryCareScreen(
 
                 1 -> {
                     val cal = state.calibrationAnalysis
+                    val surface = state.surfaceSession
+                    val chargingSamples = state.batterySamples.filter { it.isCharging }
+                    val dischargingSamples = state.batterySamples.filter { !it.isCharging }
+                    val avgChargeMa = chargingSamples.mapNotNull { it.currentMa }.takeIf { it.isNotEmpty() }?.average()?.toInt()
+                    val avgDischargeMa = dischargingSamples.mapNotNull { it.currentMa }.takeIf { it.isNotEmpty() }?.average()?.toInt()
+
                     item {
                         DisclaimerBanner(text = stringResource(R.string.msg_battery_calibration_disclaimer))
+                    }
+
+                    // STAGE 1 — Baseline Measurement
+                    item {
+                        CalibrationStageHeader(
+                            stageNumber = 1,
+                            title = "Baseline Measurement",
+                            subtitle = "Live hardware snapshot from Android BatteryManager",
+                            accent = semantic.info,
+                        )
+                    }
+                    item {
+                        SectionCard {
+                            MetricReadoutRow(
+                                label = "Current Charge (SoC)",
+                                value = "${battery.percentage}% (${battery.statusLabel})",
+                                sourceBadge = DataSourceType.MEASURED,
+                            )
+                            MetricReadoutRow(
+                                label = "Baseline Voltage",
+                                value = battery.voltageMv?.let { "$it mV" } ?: "Unavailable",
+                                sourceBadge = if (battery.voltageMv != null) DataSourceType.MEASURED else DataSourceType.UNSUPPORTED,
+                            )
+                            MetricReadoutRow(
+                                label = "Baseline Current",
+                                value = FormatUtils.formatCurrentMa(battery.currentNowMa),
+                                valueColor = if (battery.currentNowMa != null) semantic.cyanAccent else semantic.unsupported,
+                                sourceBadge = if (battery.currentNowMa != null) DataSourceType.MEASURED else DataSourceType.UNSUPPORTED,
+                            )
+                            MetricReadoutRow(
+                                label = "Battery Temperature",
+                                value = FormatUtils.formatTemperature(battery.temperatureC, preferences.tempUnit),
+                                sourceBadge = if (battery.temperatureC != null) DataSourceType.MEASURED else DataSourceType.UNSUPPORTED,
+                            )
+                            MetricReadoutRow(
+                                label = "OS Health Flag",
+                                value = battery.osHealthLabel,
+                                sourceBadge = DataSourceType.MANUFACTURER_REPORTED,
+                            )
+                            MetricReadoutRow(
+                                label = "Charge Counter",
+                                value = battery.chargeCounterMah?.let { "$it mAh" } ?: "Unavailable",
+                                sourceBadge = if (battery.chargeCounterMah != null) DataSourceType.MEASURED else DataSourceType.UNSUPPORTED,
+                            )
+                            MetricReadoutRow(
+                                label = "Cycle Count",
+                                value = battery.cycleCount?.toString() ?: "Unsupported by OS/OEM",
+                                sourceBadge = if (battery.cycleCount != null) DataSourceType.MANUFACTURER_REPORTED else DataSourceType.UNSUPPORTED,
+                            )
+                        }
+                    }
+
+                    // STAGE 2 — HDD-Style Battery Surface Scan
+                    item {
+                        CalibrationStageHeader(
+                            stageNumber = 2,
+                            title = "Battery Surface Scan",
+                            subtitle = "Sequential ${surface.cols}×${surface.rows} virtual block analysis (${surface.totalBlocks} blocks)",
+                            accent = semantic.cyanAccent,
+                        )
+                    }
+                    item {
+                        BatterySurfaceScannerPanel(
+                            session = surface,
+                            selectedBlockId = state.selectedSurfaceBlockId,
+                            scanMessage = state.surfaceScanMessage,
+                            availableObservations = state.surfaceAvailableObservations.takeIf { it > 0 }
+                                ?: (state.sectorObservationCount + historyDb.size),
+                            battery = battery,
+                            preferences = preferences,
+                            savedSessions = surfaceScansDb,
+                            onSelectMode = onSelectSurfaceMode,
+                            onSelectGridSize = onSelectSurfaceGridSize,
+                            onStartOrRestart = onStartOrRestartSurfaceScan,
+                            onPause = onPauseSurfaceScan,
+                            onResume = onResumeSurfaceScan,
+                            onStop = onStopSurfaceScan,
+                            onSelectBlock = onSelectSurfaceBlock,
+                            onContinueSession = onContinueSurfaceSession,
+                            onDeleteSession = onDeleteSurfaceScan,
+                        )
+                    }
+
+                    // STAGE 3 — Charging & Discharging Analysis
+                    item {
+                        CalibrationStageHeader(
+                            stageNumber = 3,
+                            title = "Charging & Discharging Analysis",
+                            subtitle = "Session current stability and sensor behavior",
+                            accent = semantic.healthy,
+                        )
+                    }
+                    item {
+                        SectionCard {
+                            Text("Sensor & Charging Behavior", style = MaterialTheme.typography.titleMedium)
+                            MetricReadoutRow("Charging Samples", "${chargingSamples.size} live points")
+                            MetricReadoutRow(
+                                "Avg Charging Current",
+                                avgChargeMa?.let { FormatUtils.formatCurrentMa(it) } ?: "No charging samples yet",
+                            )
+                            MetricReadoutRow("Discharging Samples", "${dischargingSamples.size} live points")
+                            MetricReadoutRow(
+                                "Avg Discharging Current",
+                                avgDischargeMa?.let { FormatUtils.formatCurrentMa(it) } ?: "No discharge samples yet",
+                            )
+                            if (cal != null) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Text(cal.sensorConsistencyNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(cal.chargingBehaviorNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+
+                    // STAGE 4 — Calibration Consistency Analysis (preserves all existing Calibration guidance)
+                    item {
+                        CalibrationStageHeader(
+                            stageNumber = 4,
+                            title = "Calibration Consistency Analysis",
+                            subtitle = "Voltage ↔ percentage correlation & safe calibration steps",
+                            accent = semantic.warning,
+                        )
                     }
                     if (cal != null) {
                         item {
@@ -305,14 +414,6 @@ fun BatteryCareScreen(
 
                         item {
                             SectionCard {
-                                Text("Sensor & Charging Behavior", style = MaterialTheme.typography.titleMedium)
-                                Text(cal.sensorConsistencyNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(cal.chargingBehaviorNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-
-                        item {
-                            SectionCard {
                                 Text("Safe Battery Monitoring Reset Steps", style = MaterialTheme.typography.titleMedium)
                                 cal.safeResetSteps.forEachIndexed { idx, step ->
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -335,6 +436,83 @@ fun BatteryCareScreen(
                                     Text("• $rec", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
+                        }
+                    }
+
+                    // STAGE 5 — Final Diagnostic Report
+                    item {
+                        CalibrationStageHeader(
+                            stageNumber = 5,
+                            title = "Final Diagnostic Report",
+                            subtitle = "Combined calibration & surface scan summary",
+                            accent = when {
+                                surface.severeBlocks > 0 -> semantic.critical
+                                surface.significantBlocks > 0 -> semantic.serious
+                                surface.minorBlocks > 0 -> semantic.minorAnomalyYellow
+                                else -> semantic.healthy
+                            },
+                        )
+                    }
+                    item {
+                        val evaluatedCount = surface.normalBlocks + surface.minorBlocks +
+                            surface.significantBlocks + surface.severeBlocks
+                        val overallTone = when {
+                            surface.severeBlocks > 0 -> semantic.critical
+                            surface.significantBlocks > 0 -> semantic.serious
+                            surface.minorBlocks > 0 -> semantic.minorAnomalyYellow
+                            evaluatedCount > 0 -> semantic.healthy
+                            else -> semantic.unsupported
+                        }
+                        val verdictLabel = when {
+                            surface.severeBlocks > 0 -> "Severe Anomalies Found"
+                            surface.significantBlocks > 0 -> "Significant Anomalies Found"
+                            surface.minorBlocks > 0 -> "Minor Anomalies Found"
+                            evaluatedCount > 0 -> "No Anomalies in Scanned Data"
+                            else -> "Awaiting Real Observations"
+                        }
+                        SectionCard(borderColor = overallTone.copy(alpha = 0.55f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Calibration + Surface Summary", style = MaterialTheme.typography.titleMedium)
+                                StatusPill(text = verdictLabel, color = overallTone)
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            MetricReadoutRow(
+                                "Fuel-Gauge Score",
+                                cal?.let { "${it.accuracyScore}/100 (${it.consistencyLabel})" } ?: "Calculating…",
+                            )
+                            MetricReadoutRow(
+                                "Surface Grid Processed",
+                                "${surface.completedBlocks}/${surface.totalBlocks} (${"%.1f".format(surface.scanPercent)}%)",
+                            )
+                            MetricReadoutRow(
+                                "Blocks With Sufficient Data",
+                                "$evaluatedCount of ${surface.totalBlocks}",
+                            )
+                            MetricReadoutRow(
+                                "Normal / Minor / Sig. / Severe",
+                                "${surface.normalBlocks} / ${surface.minorBlocks} / ${surface.significantBlocks} / ${surface.severeBlocks}",
+                            )
+                            MetricReadoutRow(
+                                "Insufficient Data Blocks",
+                                "${surface.insufficientBlocks}",
+                                valueColor = semantic.surfaceInsufficient,
+                            )
+                            Text(
+                                text = surface.summary.ifBlank {
+                                    "Run Stage 2 (Battery Surface Scan) across normal charge and discharge sessions to evaluate more blocks with real BatteryManager measurements."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "PhoneCareCheck never forces deep discharge to 0% or overcharging to 100%, and never marks blocks healthy without sufficient valid readings.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
@@ -393,6 +571,48 @@ fun BatteryCareScreen(
             }
 
             item { Spacer(Modifier.height(12.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun CalibrationStageHeader(
+    stageNumber: Int,
+    title: String,
+    subtitle: String,
+    accent: Color,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = accent.copy(alpha = 0.16f),
+        ) {
+            Text(
+                text = "STAGE $stageNumber",
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                color = accent,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

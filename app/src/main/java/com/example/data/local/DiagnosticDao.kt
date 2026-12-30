@@ -67,4 +67,16 @@ interface DiagnosticDao {
 
     @Query("DELETE FROM battery_sector_scans")
     suspend fun clearSectorScans()
+
+    @Query("SELECT * FROM battery_surface_scans ORDER BY updatedAtMs DESC LIMIT 30")
+    fun observeSurfaceScans(): Flow<List<BatterySurfaceScanEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSurfaceScan(scan: BatterySurfaceScanEntity): Long
+
+    @Query("DELETE FROM battery_surface_scans WHERE id = :id")
+    suspend fun deleteSurfaceScanById(id: Long)
+
+    @Query("DELETE FROM battery_surface_scans")
+    suspend fun clearSurfaceScans()
 }

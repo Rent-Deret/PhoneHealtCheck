@@ -77,3 +77,19 @@ data class BatterySectorScanEntity(
     val sectorsJson: String,
     val supplementJson: String,
 )
+
+@Entity(tableName = "battery_surface_scans")
+data class BatterySurfaceScanEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val modeName: String,
+    val gridCols: Int,
+    val gridRows: Int,
+    val currentBlockIndex: Int,
+    val runStateName: String,
+    val startedAtMs: Long,
+    val updatedAtMs: Long,
+    val elapsedMs: Long,
+    val totalObservations: Int,
+    val blocksJson: String,
+    val summary: String,
+)

@@ -3,6 +3,7 @@ package com.example.data.repository
 import com.example.data.local.BatteryHistoryEntity
 import com.example.data.local.BatterySectorObservationEntity
 import com.example.data.local.BatterySectorScanEntity
+import com.example.data.local.BatterySurfaceScanEntity
 import com.example.data.local.DiagnosticDao
 import com.example.data.local.DiagnosticReportEntity
 import com.example.data.local.ThermalHistoryEntity
@@ -20,6 +21,11 @@ import com.example.domain.model.SectorScanMode
 import com.example.domain.model.SectorScanSession
 import com.example.domain.model.SectorStatus
 import com.example.domain.model.Severity
+import com.example.domain.model.SurfaceBlockStatus
+import com.example.domain.model.SurfaceScanBlock
+import com.example.domain.model.SurfaceScanMode
+import com.example.domain.model.SurfaceScanRunState
+import com.example.domain.model.SurfaceScanSession
 import com.example.domain.model.ThermalTelemetry
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -40,6 +46,10 @@ class DiagnosticRepository(private val dao: DiagnosticDao) {
     }
 
     val sectorScansFlow: Flow<List<SectorScanSession>> = dao.observeSectorScans().map { list ->
+        list.map { it.toDomain() }
+    }
+
+    val surfaceScansFlow: Flow<List<SurfaceScanSession>> = dao.observeSurfaceScans().map { list ->
         list.map { it.toDomain() }
     }
 
@@ -69,12 +79,21 @@ class DiagnosticRepository(private val dao: DiagnosticDao) {
         dao.clearSectorObservations()
     }
 
+    suspend fun upsertSurfaceScanSession(session: SurfaceScanSession): Long {
+        return dao.upsertSurfaceScan(session.toEntity())
+    }
+
+    suspend fun deleteSurfaceScanSession(id: Long) {
+        dao.deleteSurfaceScanById(id)
+    }
+
     suspend fun clearAllHistory() {
         dao.clearReports()
         dao.clearBatteryHistory()
         dao.clearThermalHistory()
         dao.clearSectorObservations()
         dao.clearSectorScans()
+        dao.clearSurfaceScans()
     }
 
     suspend fun recordBatterySample(telemetry: BatteryTelemetry) {
@@ -397,4 +416,108 @@ class DiagnosticRepository(private val dao: DiagnosticDao) {
 
     private fun JSONObject.optNullableDouble(key: String): Double? =
         if (!has(key) || isNull(key)) null else optDouble(key)
+
+    private fun SurfaceScanSession.toEntity(): BatterySurfaceScanEntity {
+        val arr = JSONArray()
+        blocks.forEach { b ->
+            val fArr = JSONArray()
+            b.findings.forEach { fArr.put(it) }
+            arr.put(
+                JSONObject().apply {
+                    put("blockId", b.blockId)
+                    put("row", b.row)
+                    put("col", b.col)
+                    put("minSoc", b.minSoc.toDouble())
+                    put("maxSoc", b.maxSoc.toDouble())
+                    put("status", b.status.name)
+                    put("observationCount", b.observationCount)
+                    putNullableInt("avgVoltageMv", b.avgVoltageMv)
+                    putNullableInt("minVoltageMv", b.minVoltageMv)
+                    putNullableInt("maxVoltageMv", b.maxVoltageMv)
+                    putNullableInt("voltageSpreadMv", b.voltageSpreadMv)
+                    putNullableInt("avgCurrentMa", b.avgCurrentMa)
+                    putNullableDouble("tempMinC", b.tempMinC?.toDouble())
+                    putNullableDouble("tempMaxC", b.tempMaxC?.toDouble())
+                    put("chargingInterruptions", b.chargingInterruptions)
+                    putNullableInt("chargeCounterDeltaMah", b.chargeCounterDeltaMah)
+                    put("findings", fArr)
+                    put("severity", b.severity.name)
+                    put("confidence", b.confidence.name)
+                    putNullableLong("scannedAtMs", b.scannedAtMs)
+                },
+            )
+        }
+        return BatterySurfaceScanEntity(
+            id = id,
+            modeName = mode.name,
+            gridCols = cols,
+            gridRows = rows,
+            currentBlockIndex = currentBlockIndex,
+            runStateName = runState.name,
+            startedAtMs = startedAtMs,
+            updatedAtMs = updatedAtMs,
+            elapsedMs = elapsedMs,
+            totalObservations = totalObservations,
+            blocksJson = arr.toString(),
+            summary = summary,
+        )
+    }
+
+    private fun BatterySurfaceScanEntity.toDomain(): SurfaceScanSession {
+        val blocks = mutableListOf<SurfaceScanBlock>()
+        runCatching {
+            val arr = JSONArray(blocksJson)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val fList = mutableListOf<String>()
+                val fArr = o.optJSONArray("findings")
+                if (fArr != null) {
+                    for (j in 0 until fArr.length()) {
+                        fList.add(fArr.optString(j))
+                    }
+                }
+                blocks.add(
+                    SurfaceScanBlock(
+                        blockId = o.optInt("blockId"),
+                        row = o.optInt("row"),
+                        col = o.optInt("col"),
+                        minSoc = o.optDouble("minSoc", 0.0).toFloat(),
+                        maxSoc = o.optDouble("maxSoc", 0.0).toFloat(),
+                        status = runCatching { SurfaceBlockStatus.valueOf(o.optString("status")) }
+                            .getOrDefault(SurfaceBlockStatus.NOT_SCANNED),
+                        observationCount = o.optInt("observationCount"),
+                        avgVoltageMv = o.optNullableInt("avgVoltageMv"),
+                        minVoltageMv = o.optNullableInt("minVoltageMv"),
+                        maxVoltageMv = o.optNullableInt("maxVoltageMv"),
+                        voltageSpreadMv = o.optNullableInt("voltageSpreadMv"),
+                        avgCurrentMa = o.optNullableInt("avgCurrentMa"),
+                        tempMinC = o.optNullableDouble("tempMinC")?.toFloat(),
+                        tempMaxC = o.optNullableDouble("tempMaxC")?.toFloat(),
+                        chargingInterruptions = o.optInt("chargingInterruptions"),
+                        chargeCounterDeltaMah = o.optNullableInt("chargeCounterDeltaMah"),
+                        findings = fList,
+                        severity = runCatching { SectorAnomalySeverity.valueOf(o.optString("severity")) }
+                            .getOrDefault(SectorAnomalySeverity.NORMAL),
+                        confidence = runCatching { MeasurementConfidence.valueOf(o.optString("confidence")) }
+                            .getOrDefault(MeasurementConfidence.NONE),
+                        scannedAtMs = o.optNullableLong("scannedAtMs"),
+                    ),
+                )
+            }
+        }
+        return SurfaceScanSession(
+            id = id,
+            mode = runCatching { SurfaceScanMode.valueOf(modeName) }.getOrDefault(SurfaceScanMode.QUICK),
+            cols = gridCols,
+            rows = gridRows,
+            currentBlockIndex = currentBlockIndex,
+            runState = runCatching { SurfaceScanRunState.valueOf(runStateName) }.getOrDefault(SurfaceScanRunState.PAUSED),
+            startedAtMs = startedAtMs,
+            updatedAtMs = updatedAtMs,
+            elapsedMs = elapsedMs,
+            totalObservations = totalObservations,
+            blocks = blocks,
+            summary = summary,
+        )
+    }
 }
