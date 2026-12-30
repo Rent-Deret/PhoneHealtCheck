@@ -84,6 +84,7 @@ fun PhoneCareRoot(viewModel: PhoneCareViewModel) {
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val reports by viewModel.reports.collectAsStateWithLifecycle()
     val batteryHistoryDb by viewModel.batteryHistoryDb.collectAsStateWithLifecycle()
+    val sectorScansDb by viewModel.sectorScansDb.collectAsStateWithLifecycle()
 
     val darkTheme = when (preferences.themeMode) {
         ThemeMode.DARK -> true
@@ -323,6 +324,17 @@ fun PhoneCareRoot(viewModel: PhoneCareViewModel) {
                                         state = state,
                                         preferences = preferences,
                                         historyDb = batteryHistoryDb,
+                                        sectorScansDb = sectorScansDb,
+                                        onSelectSectorMode = viewModel::setSectorScanMode,
+                                        onStartSectorScan = viewModel::startSectorScan,
+                                        onPauseSectorScan = viewModel::pauseSectorScan,
+                                        onResumeSectorScan = viewModel::resumeSectorScan,
+                                        onStopSectorScan = { viewModel.stopSectorScan(saveSession = true) },
+                                        onSaveSectorScan = { viewModel.saveCurrentSectorScanSession() },
+                                        onSelectSector = viewModel::selectSector,
+                                        onDeleteSectorScan = viewModel::deleteSectorScan,
+                                        onToggleCompareSectorScan = viewModel::toggleCompareScan,
+                                        onClearSectorObservations = viewModel::clearActiveSectorObservations,
                                         modifier = contentModifier,
                                     )
                                     AppDestination.STORAGE_HEALTH -> StorageHealthScreen(

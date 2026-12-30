@@ -32,6 +32,8 @@ import com.example.R
 import com.example.data.local.AppPreferences
 import com.example.data.local.BatteryHistoryEntity
 import com.example.domain.model.DataSourceType
+import com.example.domain.model.SectorScanMode
+import com.example.domain.model.SectorScanSession
 import com.example.ui.PhoneCareUiState
 import com.example.ui.components.DisclaimerBanner
 import com.example.ui.components.MetricReadoutRow
@@ -49,10 +51,21 @@ fun BatteryCareScreen(
     state: PhoneCareUiState,
     preferences: AppPreferences,
     historyDb: List<BatteryHistoryEntity>,
+    sectorScansDb: List<SectorScanSession> = emptyList(),
+    onSelectSectorMode: (SectorScanMode) -> Unit = {},
+    onStartSectorScan: () -> Unit = {},
+    onPauseSectorScan: () -> Unit = {},
+    onResumeSectorScan: () -> Unit = {},
+    onStopSectorScan: () -> Unit = {},
+    onSaveSectorScan: () -> Unit = {},
+    onSelectSector: (Int) -> Unit = {},
+    onDeleteSectorScan: (Long) -> Unit = {},
+    onToggleCompareSectorScan: (Long) -> Unit = {},
+    onClearSectorObservations: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Monitor", "Calibration", "History")
+    val tabs = listOf("Monitor", "Calibration", "History", "Scanner")
     val battery = state.battery
     val semantic = PhoneCareColors.semantic
 
@@ -66,6 +79,26 @@ fun BatteryCareScreen(
                     text = { Text(title, maxLines = 1) },
                 )
             }
+        }
+
+        if (selectedTab == 3) {
+            BatterySectorScannerContent(
+                state = state,
+                preferences = preferences,
+                savedScans = sectorScansDb,
+                onSelectMode = onSelectSectorMode,
+                onStartScan = onStartSectorScan,
+                onPauseScan = onPauseSectorScan,
+                onResumeScan = onResumeSectorScan,
+                onStopScan = onStopSectorScan,
+                onSaveScan = onSaveSectorScan,
+                onSelectSector = onSelectSector,
+                onDeleteScan = onDeleteSectorScan,
+                onToggleCompareScan = onToggleCompareSectorScan,
+                onClearObservations = onClearSectorObservations,
+                modifier = Modifier.fillMaxSize(),
+            )
+            return@Column
         }
 
         LazyColumn(

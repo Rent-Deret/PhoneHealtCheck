@@ -10,10 +10,13 @@ import com.example.AppContainer
 import com.example.data.local.AppPreferences
 import com.example.data.local.BatteryHistoryEntity
 import com.example.data.local.ThermalHistoryEntity
+import com.example.domain.engine.BatterySectorDiagnosticEngine
 import com.example.domain.engine.DeviceCompatibilityLayer
 import com.example.domain.engine.DiagnosticCoreEngine
 import com.example.domain.model.BatteryCalibrationAnalysis
+import com.example.domain.model.BatteryHealthSupplement
 import com.example.domain.model.BatterySamplePoint
+import com.example.domain.model.BatterySectorReport
 import com.example.domain.model.BatteryTelemetry
 import com.example.domain.model.DeviceSpecInfo
 import com.example.domain.model.FullDiagnosticReport
@@ -21,6 +24,11 @@ import com.example.domain.model.HardwareTestItem
 import com.example.domain.model.HardwareTestResult
 import com.example.domain.model.OemProfile
 import com.example.domain.model.RepairRecommendation
+import com.example.domain.model.SectorObservation
+import com.example.domain.model.SectorRunState
+import com.example.domain.model.SectorScanMode
+import com.example.domain.model.SectorScanSession
+import com.example.domain.model.SectorStatus
 import com.example.domain.model.SensorLiveReading
 import com.example.domain.model.SensorSummary
 import com.example.domain.model.StorageBenchmarkResult
@@ -72,6 +80,25 @@ data class PhoneCareUiState(
     val selectedReport: FullDiagnosticReport? = null,
     val liveHealthScore: Int = 0,
     val liveBatteryTempHistory: List<Float> = emptyList(),
+    // Battery Sector Scanner (additive)
+    val sectorScanMode: SectorScanMode = SectorScanMode.STANDARD,
+    val sectorRunState: SectorRunState = SectorRunState.IDLE,
+    val sectorReports: List<BatterySectorReport> = BatterySectorDiagnosticEngine.evaluateAllSectors(
+        observations = emptyList(),
+        activeSectorNumber = null,
+        runState = SectorRunState.IDLE,
+    ),
+    val sectorSupplement: BatteryHealthSupplement = BatterySectorDiagnosticEngine.buildHealthSupplement(
+        sectors = emptyList(),
+        observations = emptyList(),
+    ),
+    val sectorObservationCount: Int = 0,
+    val selectedSectorNumber: Int? = null,
+    val sectorScanStartedAtMs: Long? = null,
+    val sectorScanElapsedMs: Long = 0L,
+    val sectorScanMessage: String? = null,
+    val compareScanAId: Long? = null,
+    val compareScanBId: Long? = null,
 )
 
 class PhoneCareViewModel(
@@ -93,16 +120,33 @@ class PhoneCareViewModel(
         container.diagnosticRepository.thermalHistoryFlow
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val sectorScansDb: StateFlow<List<SectorScanSession>> =
+        container.diagnosticRepository.sectorScansFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _uiState = MutableStateFlow(PhoneCareUiState())
     val uiState: StateFlow<PhoneCareUiState> = _uiState.asStateFlow()
 
     private var sensorJob: Job? = null
     private var micJob: Job? = null
     private var lastDbPersistMs = 0L
+    private var cachedSectorObservations: List<SectorObservation> = emptyList()
+    private var sectorSessionAccumulatedMs: Long = 0L
+    private var sectorLastResumeMs: Long? = null
 
     init {
         initializeHardwareSnapshot()
+        observePersistedSectorObservations()
         startTelemetryLoop()
+    }
+
+    private fun observePersistedSectorObservations() {
+        viewModelScope.launch {
+            container.diagnosticRepository.sectorObservationsFlow.collect { saved ->
+                cachedSectorObservations = saved
+                recomputeSectorState()
+            }
+        }
     }
 
     private fun initializeHardwareSnapshot() {
@@ -277,12 +321,246 @@ class PhoneCareViewModel(
 
         updateComputedDiagnostics(battery, device, storage, thermal, oem)
 
+        // Passive real-time Battery Sector Scanner collection when actively scanning
+        if (_uiState.value.sectorRunState == SectorRunState.SCANNING) {
+            val obs = BatterySectorDiagnosticEngine.observationFromTelemetry(battery)
+            cachedSectorObservations = (listOf(obs) + cachedSectorObservations).take(1200)
+            container.diagnosticRepository.recordSectorObservation(obs)
+            recomputeSectorState(activeBattery = battery)
+        }
+
         // Persist history to Room every ~15 seconds so charts accumulate cleanly without spamming I/O
         val now = System.currentTimeMillis()
         if (now - lastDbPersistMs >= 15_000L) {
             lastDbPersistMs = now
             container.diagnosticRepository.recordBatterySample(battery)
             container.diagnosticRepository.recordThermalSample(thermal)
+        }
+    }
+
+    private fun recomputeSectorState(activeBattery: BatteryTelemetry? = _uiState.value.battery) {
+        val currentState = _uiState.value
+        val activeSector = activeBattery?.let { BatterySectorDiagnosticEngine.sectorNumberForSoc(it.percentage) }
+        val reports = BatterySectorDiagnosticEngine.evaluateAllSectors(
+            observations = cachedSectorObservations,
+            activeSectorNumber = activeSector,
+            runState = currentState.sectorRunState,
+        )
+        val supplement = BatterySectorDiagnosticEngine.buildHealthSupplement(reports, cachedSectorObservations)
+        val now = System.currentTimeMillis()
+        val elapsed = if (currentState.sectorRunState == SectorRunState.SCANNING && sectorLastResumeMs != null) {
+            sectorSessionAccumulatedMs + (now - sectorLastResumeMs!!).coerceAtLeast(0L)
+        } else {
+            sectorSessionAccumulatedMs
+        }
+        val completedCount = reports.count {
+            it.status in setOf(
+                SectorStatus.HEALTHY,
+                SectorStatus.WARNING,
+                SectorStatus.DEGRADED,
+                SectorStatus.CRITICAL,
+            )
+        }
+        val autoCompleted = currentState.sectorRunState == SectorRunState.SCANNING &&
+            currentState.sectorScanMode == SectorScanMode.FULL &&
+            completedCount == BatterySectorDiagnosticEngine.TOTAL_SECTORS
+
+        _uiState.update { state ->
+            state.copy(
+                sectorReports = reports,
+                sectorSupplement = supplement,
+                sectorObservationCount = cachedSectorObservations.size,
+                sectorScanElapsedMs = elapsed,
+                selectedSectorNumber = state.selectedSectorNumber ?: activeSector,
+                sectorRunState = if (autoCompleted) SectorRunState.COMPLETED else state.sectorRunState,
+                sectorScanMessage = if (autoCompleted) {
+                    "All 10 virtual sectors collected and analyzed. You can save this scan session."
+                } else state.sectorScanMessage,
+            )
+        }
+        if (autoCompleted && sectorLastResumeMs != null) {
+            sectorSessionAccumulatedMs += (now - sectorLastResumeMs!!).coerceAtLeast(0L)
+            sectorLastResumeMs = null
+        }
+    }
+
+    fun setSectorScanMode(mode: SectorScanMode) {
+        _uiState.update {
+            it.copy(
+                sectorScanMode = mode,
+                sectorScanMessage = null,
+            )
+        }
+    }
+
+    fun startSectorScan() {
+        val state = _uiState.value
+        val battery = container.batteryProvider.readSnapshot()
+        val now = System.currentTimeMillis()
+        viewModelScope.launch {
+            val obs = BatterySectorDiagnosticEngine.observationFromTelemetry(battery)
+            cachedSectorObservations = (listOf(obs) + cachedSectorObservations).take(1200)
+            container.diagnosticRepository.recordSectorObservation(obs)
+
+            if (state.sectorScanMode == SectorScanMode.QUICK) {
+                val activeSector = BatterySectorDiagnosticEngine.sectorNumberForSoc(battery.percentage)
+                val reports = BatterySectorDiagnosticEngine.evaluateAllSectors(
+                    observations = cachedSectorObservations,
+                    activeSectorNumber = activeSector,
+                    runState = SectorRunState.COMPLETED,
+                )
+                val supplement = BatterySectorDiagnosticEngine.buildHealthSupplement(reports, cachedSectorObservations)
+                val sectorReport = reports.firstOrNull { it.sectorNumber == activeSector }
+                _uiState.update {
+                    it.copy(
+                        battery = battery,
+                        sectorRunState = SectorRunState.COMPLETED,
+                        sectorReports = reports,
+                        sectorSupplement = supplement,
+                        sectorObservationCount = cachedSectorObservations.size,
+                        selectedSectorNumber = activeSector,
+                        sectorScanStartedAtMs = now,
+                        sectorScanElapsedMs = 0L,
+                        sectorScanMessage = "Quick Scan updated ${sectorReport?.label ?: "current sector"} (${sectorReport?.socRangeLabel ?: ""}): ${sectorReport?.resultSummary ?: "Recorded live sample."}",
+                    )
+                }
+            } else {
+                sectorSessionAccumulatedMs = 0L
+                sectorLastResumeMs = now
+                _uiState.update {
+                    it.copy(
+                        battery = battery,
+                        sectorRunState = SectorRunState.SCANNING,
+                        sectorScanStartedAtMs = now,
+                        sectorScanElapsedMs = 0L,
+                        selectedSectorNumber = BatterySectorDiagnosticEngine.sectorNumberForSoc(battery.percentage),
+                        sectorScanMessage = "Passively collecting real battery measurements in ${state.sectorScanMode.label}. Use or charge your phone normally.",
+                    )
+                }
+                recomputeSectorState(activeBattery = battery)
+            }
+        }
+    }
+
+    fun pauseSectorScan() {
+        if (_uiState.value.sectorRunState != SectorRunState.SCANNING) return
+        val now = System.currentTimeMillis()
+        if (sectorLastResumeMs != null) {
+            sectorSessionAccumulatedMs += (now - sectorLastResumeMs!!).coerceAtLeast(0L)
+            sectorLastResumeMs = null
+        }
+        _uiState.update {
+            it.copy(
+                sectorRunState = SectorRunState.PAUSED,
+                sectorScanElapsedMs = sectorSessionAccumulatedMs,
+                sectorScanMessage = "Scan paused. Collected observations are preserved locally.",
+            )
+        }
+        recomputeSectorState()
+    }
+
+    fun resumeSectorScan() {
+        if (_uiState.value.sectorRunState != SectorRunState.PAUSED) return
+        sectorLastResumeMs = System.currentTimeMillis()
+        _uiState.update {
+            it.copy(
+                sectorRunState = SectorRunState.SCANNING,
+                sectorScanMessage = "Resumed passive collection during normal device operation.",
+            )
+        }
+        recomputeSectorState()
+    }
+
+    fun stopSectorScan(saveSession: Boolean = true) {
+        val now = System.currentTimeMillis()
+        if (sectorLastResumeMs != null) {
+            sectorSessionAccumulatedMs += (now - sectorLastResumeMs!!).coerceAtLeast(0L)
+            sectorLastResumeMs = null
+        }
+        val state = _uiState.value
+        val startedAt = state.sectorScanStartedAtMs ?: now
+        _uiState.update {
+            it.copy(
+                sectorRunState = SectorRunState.STOPPED,
+                sectorScanElapsedMs = sectorSessionAccumulatedMs,
+            )
+        }
+        recomputeSectorState()
+        if (saveSession && cachedSectorObservations.isNotEmpty()) {
+            saveCurrentSectorScanSession(startedAt, now)
+        } else {
+            _uiState.update {
+                it.copy(sectorScanMessage = "Scan stopped.")
+            }
+        }
+    }
+
+    fun saveCurrentSectorScanSession(
+        startedAtMs: Long = _uiState.value.sectorScanStartedAtMs ?: System.currentTimeMillis(),
+        endedAtMs: Long = System.currentTimeMillis(),
+    ) {
+        if (cachedSectorObservations.isEmpty()) {
+            _uiState.update { it.copy(sectorScanMessage = "Collect at least 1 real battery observation before saving.") }
+            return
+        }
+        viewModelScope.launch {
+            val state = _uiState.value
+            val session = BatterySectorDiagnosticEngine.buildSessionSnapshot(
+                mode = state.sectorScanMode,
+                startedAtMs = startedAtMs,
+                endedAtMs = endedAtMs,
+                observations = cachedSectorObservations,
+                sectors = state.sectorReports,
+            )
+            container.diagnosticRepository.saveSectorScanSession(session)
+            _uiState.update {
+                it.copy(sectorScanMessage = "Scan session saved locally to Battery Scanner history.")
+            }
+        }
+    }
+
+    fun selectSector(sectorNumber: Int) {
+        _uiState.update { it.copy(selectedSectorNumber = sectorNumber.coerceIn(1, 10)) }
+    }
+
+    fun deleteSectorScan(id: Long) {
+        viewModelScope.launch {
+            container.diagnosticRepository.deleteSectorScanSession(id)
+            _uiState.update {
+                it.copy(
+                    compareScanAId = if (it.compareScanAId == id) null else it.compareScanAId,
+                    compareScanBId = if (it.compareScanBId == id) null else it.compareScanBId,
+                )
+            }
+        }
+    }
+
+    fun toggleCompareScan(id: Long) {
+        _uiState.update { state ->
+            when {
+                state.compareScanAId == id -> state.copy(compareScanAId = null)
+                state.compareScanBId == id -> state.copy(compareScanBId = null)
+                state.compareScanAId == null -> state.copy(compareScanAId = id)
+                else -> state.copy(compareScanBId = id)
+            }
+        }
+    }
+
+    fun clearActiveSectorObservations() {
+        viewModelScope.launch {
+            sectorSessionAccumulatedMs = 0L
+            sectorLastResumeMs = null
+            cachedSectorObservations = emptyList()
+            container.diagnosticRepository.clearSectorObservations()
+            _uiState.update {
+                it.copy(
+                    sectorRunState = SectorRunState.IDLE,
+                    sectorScanStartedAtMs = null,
+                    sectorScanElapsedMs = 0L,
+                    sectorScanMessage = "Active sector observations cleared. Saved scan sessions were preserved.",
+                )
+            }
+            recomputeSectorState()
         }
     }
 

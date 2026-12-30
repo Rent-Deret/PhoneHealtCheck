@@ -42,3 +42,38 @@ data class ThermalHistoryEntity(
     val cpuTempC: Float?,
     val thermalStatusLabel: String,
 )
+
+@Entity(tableName = "battery_sector_observations")
+data class BatterySectorObservationEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val sessionId: Long = 0L,
+    val sectorNumber: Int,
+    val timestampMs: Long,
+    val percentage: Int,
+    val voltageMv: Int?,
+    val currentMa: Int?,
+    val currentAvgMa: Int?,
+    val temperatureC: Float?,
+    val chargeCounterMah: Int?,
+    val isCharging: Boolean,
+    val statusLabel: String,
+    val plugTypeLabel: String,
+    val osHealthLabel: String,
+    val cycleCount: Int?,
+)
+
+@Entity(tableName = "battery_sector_scans")
+data class BatterySectorScanEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val modeName: String,
+    val startedAtMs: Long,
+    val endedAtMs: Long,
+    val durationMs: Long,
+    val completedSectors: Int,
+    val warningSectors: Int,
+    val anomalySectors: Int,
+    val totalObservations: Int,
+    val summary: String,
+    val sectorsJson: String,
+    val supplementJson: String,
+)

@@ -43,4 +43,28 @@ interface DiagnosticDao {
 
     @Query("DELETE FROM thermal_history")
     suspend fun clearThermalHistory()
+
+    @Query("SELECT * FROM battery_sector_observations ORDER BY timestampMs DESC LIMIT 1200")
+    fun observeSectorObservations(): Flow<List<BatterySectorObservationEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSectorObservation(observation: BatterySectorObservationEntity): Long
+
+    @Query("DELETE FROM battery_sector_observations WHERE id NOT IN (SELECT id FROM battery_sector_observations ORDER BY timestampMs DESC LIMIT 2000)")
+    suspend fun trimSectorObservations()
+
+    @Query("DELETE FROM battery_sector_observations")
+    suspend fun clearSectorObservations()
+
+    @Query("SELECT * FROM battery_sector_scans ORDER BY endedAtMs DESC LIMIT 50")
+    fun observeSectorScans(): Flow<List<BatterySectorScanEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSectorScan(scan: BatterySectorScanEntity): Long
+
+    @Query("DELETE FROM battery_sector_scans WHERE id = :id")
+    suspend fun deleteSectorScanById(id: Long)
+
+    @Query("DELETE FROM battery_sector_scans")
+    suspend fun clearSectorScans()
 }

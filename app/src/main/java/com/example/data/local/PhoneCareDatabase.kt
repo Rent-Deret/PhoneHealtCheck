@@ -4,20 +4,68 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
         DiagnosticReportEntity::class,
         BatteryHistoryEntity::class,
         ThermalHistoryEntity::class,
+        BatterySectorObservationEntity::class,
+        BatterySectorScanEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class PhoneCareDatabase : RoomDatabase() {
     abstract fun diagnosticDao(): DiagnosticDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `battery_sector_observations` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `sessionId` INTEGER NOT NULL,
+                        `sectorNumber` INTEGER NOT NULL,
+                        `timestampMs` INTEGER NOT NULL,
+                        `percentage` INTEGER NOT NULL,
+                        `voltageMv` INTEGER,
+                        `currentMa` INTEGER,
+                        `currentAvgMa` INTEGER,
+                        `temperatureC` REAL,
+                        `chargeCounterMah` INTEGER,
+                        `isCharging` INTEGER NOT NULL,
+                        `statusLabel` TEXT NOT NULL,
+                        `plugTypeLabel` TEXT NOT NULL,
+                        `osHealthLabel` TEXT NOT NULL,
+                        `cycleCount` INTEGER
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `battery_sector_scans` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `modeName` TEXT NOT NULL,
+                        `startedAtMs` INTEGER NOT NULL,
+                        `endedAtMs` INTEGER NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `completedSectors` INTEGER NOT NULL,
+                        `warningSectors` INTEGER NOT NULL,
+                        `anomalySectors` INTEGER NOT NULL,
+                        `totalObservations` INTEGER NOT NULL,
+                        `summary` TEXT NOT NULL,
+                        `sectorsJson` TEXT NOT NULL,
+                        `supplementJson` TEXT NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         @Volatile
         private var instance: PhoneCareDatabase? = null
 
@@ -27,7 +75,10 @@ abstract class PhoneCareDatabase : RoomDatabase() {
                     context.applicationContext,
                     PhoneCareDatabase::class.java,
                     "phonecarecheck.db",
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
             }
         }
     }
