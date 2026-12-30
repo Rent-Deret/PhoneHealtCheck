@@ -94,8 +94,32 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Cache Robolectric runtime SDKs
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml', 'app/src/test/resources/robolectric.properties') }}
+
+      - name: Pre-fetch Robolectric SDK 36 artifact
+        run: |
+          VER="16-robolectric-13921718-i7"
+          DEST="$HOME/.m2/repository/org/robolectric/android-all-instrumented/$VER"
+          mkdir -p "$DEST"
+          for EXT in jar jar.sha512 pom pom.sha512; do
+            FILE="android-all-instrumented-${VER}.${EXT}"
+            if [ ! -s "$DEST/$FILE" ]; then
+              echo "Downloading $FILE..."
+              curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --max-time 180 \
+                "https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/${VER}/${FILE}" \
+                -o "$DEST/$FILE" \
+              || curl -fsSL --retry 5 --retry-all-errors --retry-delay 3 --max-time 180 \
+                "https://maven-central.storage-download.googleapis.com/maven2/org/robolectric/android-all-instrumented/${VER}/${FILE}" \
+                -o "$DEST/$FILE"
+            fi
+          done
+
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
       - name: Build Debug APK
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
