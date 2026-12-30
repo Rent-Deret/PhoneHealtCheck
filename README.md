@@ -30,6 +30,13 @@
 ./gradlew assembleRelease
 ```
 
+## GitHub Actions CI/CD
+A workflow is configured at `.github/workflows/android-build.yml`:
+- Runs automatically on pushes and pull requests to `main`/`master`, and can be triggered manually via **workflow_dispatch**.
+- Installs the **latest Node.js** (`current`), **Java 21 (Temurin)**, **Android SDK** (`platform-tools`, latest `build-tools`, and matching API 37 platform), and cached **Gradle**.
+- Runs unit tests and uploads `PhoneCareCheck-debug-apk` as a downloadable artifact.
+- Manual dispatch also runs a signed release job when these repository secrets are set: `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` (alias `upload`).
+
 ## Architecture
 - `com.example.domain.model` — Immutable diagnostic & telemetry models
 - `com.example.domain.engine` — `DiagnosticCoreEngine` & `DeviceCompatibilityLayer`
