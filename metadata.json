@@ -1,0 +1,6 @@
+{
+  "name": "PhoneCareCheck",
+  "description": "Android device health diagnostics, real-time battery current & temperature monitoring, storage benchmarks, display/sensor/hardware tests, and local repair assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">PhoneCareCheck</string>
+    <string name="cd_hero_banner">PhoneCareCheck hardware diagnostic visualization</string>
+    <string name="cd_open_menu">Open navigation menu</string>
+    <string name="cd_navigate_back">Navigate back</string>
+    <string name="cd_run_scan">Run full diagnostic scan</string>
+    <string name="cd_refresh">Refresh telemetry</string>
+    <string name="cd_delete_report">Delete diagnostic report</string>
+    <string name="cd_toggle_theme">Toggle dark and light theme</string>
+    <string name="msg_no_root_required">No root access required. All diagnostics process locally on-device.</string>
+    <string name="msg_storage_disclaimer">Android apps cannot directly read physical NAND flash wear levels or controller TBW endurance without manufacturer-specific system privileges.</string>
+    <string name="msg_battery_calibration_disclaimer">Software cannot physically recalibrate lithium-ion cell hardware. These checks evaluate OS fuel-gauge reporting accuracy and voltage consistency safely.</string>
+    <string name="msg_driver_disclaimer">Driver or kernel modifications require manufacturer-authorized system privileges. PhoneCareCheck provides read-only detection and safe settings shortcuts.</string>
+</resources>
