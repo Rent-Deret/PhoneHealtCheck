@@ -48,22 +48,29 @@ jobs:
       - name: Install Android SDK platform & build-tools
         run: |
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          # Install latest build-tools and matching API 37 platform (supports minor version naming)
-          LATEST_BUILD_TOOLS=$(sdkmanager --list | grep -oE 'build-tools;[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1 || true)
+          SDK_LIST=$(sdkmanager --list 2>/dev/null || true)
+
+          # Match exact stable package IDs only (never strip -rc/-preview suffixes)
+          LATEST_BUILD_TOOLS=$(echo "$SDK_LIST" | awk -F'|' '{gsub(/^[[:space:]]+|[[:space:]]+$/,"",$1); if ($1 ~ /^build-tools;[0-9]+\.[0-9]+\.[0-9]+$/) print $1}' | sort -Vu | tail -n 1)
           if [ -n "$LATEST_BUILD_TOOLS" ]; then
             echo "Installing $LATEST_BUILD_TOOLS"
             sdkmanager "$LATEST_BUILD_TOOLS"
           fi
-          TARGET_PLATFORM=$(sdkmanager --list | grep -oE 'platforms;android-37(\.[0-9]+)?' | sort -V | tail -n 1 || true)
+
+          TARGET_PLATFORM=$(echo "$SDK_LIST" | awk -F'|' '{gsub(/^[[:space:]]+|[[:space:]]+$/,"",$1); if ($1 ~ /^platforms;android-37(\.[0-9]+)?$/) print $1}' | sort -Vu | tail -n 1)
           if [ -n "$TARGET_PLATFORM" ]; then
             echo "Installing $TARGET_PLATFORM"
             sdkmanager "$TARGET_PLATFORM"
           else
-            echo "API 37 package name not found in index; installing latest stable platform"
-            LATEST_PLATFORM=$(sdkmanager --list | grep -oE 'platforms;android-[0-9]+(\.[0-9]+)?' | sort -V | tail -n 1)
-            sdkmanager "$LATEST_PLATFORM"
+            LATEST_PLATFORM=$(echo "$SDK_LIST" | awk -F'|' '{gsub(/^[[:space:]]+|[[:space:]]+$/,"",$1); if ($1 ~ /^platforms;android-[0-9]+(\.[0-9]+)?$/) print $1}' | sort -Vu | tail -n 1)
+            if [ -n "$LATEST_PLATFORM" ]; then
+              echo "API 37 not found; installing $LATEST_PLATFORM"
+              sdkmanager "$LATEST_PLATFORM"
+            fi
           fi
-          sdkmanager --update
+
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager --update || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -131,16 +138,28 @@ jobs:
       - name: Install Android SDK platform & build-tools
         run: |
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          LATEST_BUILD_TOOLS=$(sdkmanager --list | grep -oE 'build-tools;[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n 1 || true)
-          [ -n "$LATEST_BUILD_TOOLS" ] && sdkmanager "$LATEST_BUILD_TOOLS"
-          TARGET_PLATFORM=$(sdkmanager --list | grep -oE 'platforms;android-37(\.[0-9]+)?' | sort -V | tail -n 1 || true)
+          SDK_LIST=$(sdkmanager --list 2>/dev/null || true)
+
+          LATEST_BUILD_TOOLS=$(echo "$SDK_LIST" | awk -F'|' '{gsub(/^[[:space:]]+|[[:space:]]+$/,"",$1); if ($1 ~ /^build-tools;[0-9]+\.[0-9]+\.[0-9]+$/) print $1}' | sort -Vu | tail -n 1)
+          if [ -n "$LATEST_BUILD_TOOLS" ]; then
+            echo "Installing $LATEST_BUILD_TOOLS"
+            sdkmanager "$LATEST_BUILD_TOOLS"
+          fi
+
+          TARGET_PLATFORM=$(echo "$SDK_LIST" | awk -F'|' '{gsub(/^[[:space:]]+|[[:space:]]+$/,"",$1); if ($1 ~ /^platforms;android-37(\.[0-9]+)?$/) print $1}' | sort -Vu | tail -n 1)
           if [ -n "$TARGET_PLATFORM" ]; then
+            echo "Installing $TARGET_PLATFORM"
             sdkmanager "$TARGET_PLATFORM"
           else
-            LATEST_PLATFORM=$(sdkmanager --list | grep -oE 'platforms;android-[0-9]+(\.[0-9]+)?' | sort -V | tail -n 1)
-            sdkmanager "$LATEST_PLATFORM"
+            LATEST_PLATFORM=$(echo "$SDK_LIST" | awk -F'|' '{gsub(/^[[:space:]]+|[[:space:]]+$/,"",$1); if ($1 ~ /^platforms;android-[0-9]+(\.[0-9]+)?$/) print $1}' | sort -Vu | tail -n 1)
+            if [ -n "$LATEST_PLATFORM" ]; then
+              echo "API 37 not found; installing $LATEST_PLATFORM"
+              sdkmanager "$LATEST_PLATFORM"
+            fi
           fi
-          sdkmanager --update
+
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager --update || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
