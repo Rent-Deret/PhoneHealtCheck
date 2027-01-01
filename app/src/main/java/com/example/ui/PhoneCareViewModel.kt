@@ -1093,7 +1093,10 @@ class PhoneCareViewModel(
     private suspend fun pollDeviceMonitorOnce(refreshVolumes: Boolean = false) {
         val current = _deviceMonitorState.value
         val result = withContext(Dispatchers.IO) {
-            val cpu = container.deviceMonitorEngine.sampleCpu(current.cpu.usageHistory)
+            val cpu = container.deviceMonitorEngine.sampleCpu(
+                previousHistory = current.cpu.usageHistory,
+                previousFrequencyHistory = current.cpu.frequencyHistory,
+            )
             val gpu = container.gpuInfoProvider.readSnapshot(current.gpu.usageHistory)
             val mem = container.deviceMonitorEngine.sampleMemory(current.memory.usageHistory)
             val vols = if (refreshVolumes) container.deviceMonitorEngine.readStorageVolumes() else current.volumes

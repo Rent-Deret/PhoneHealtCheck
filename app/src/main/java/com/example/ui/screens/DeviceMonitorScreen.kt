@@ -11,12 +11,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,10 +38,12 @@ import com.example.domain.model.DeviceMonitorTab
 import com.example.domain.model.DeviceMonitorUiState
 import com.example.domain.model.MonitorMode
 import com.example.domain.model.StorageJunkItem
+import com.example.domain.model.WarningRegistry
 import com.example.ui.PhoneCareUiState
-import com.example.ui.components.DisclaimerBanner
+import com.example.ui.components.ContextualWarningIconButton
 import com.example.ui.components.MetricReadoutRow
 import com.example.ui.components.SectionCard
+import com.example.ui.components.StatusPill
 import com.example.ui.theme.PhoneCareColors
 import com.example.util.FormatUtils
 
@@ -91,27 +90,47 @@ fun DeviceMonitorScreen(
     val semantic = PhoneCareColors.semantic
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Header strip: Refresh + Timestamp + Mode selector
+        // Header strip: Title + Warning Icon + Active Monitoring + Timestamp + Refresh (mode buttons removed)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "System Monitor",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "System Monitor",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        ContextualWarningIconButton(warning = WarningRegistry.deviceMonitorSampling)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        StatusPill(
+                            text = if (monitorState.isMonitoringActive) "Active Monitoring" else "Paused",
+                            color = if (monitorState.isMonitoringActive) semantic.healthy else semantic.warning,
+                        )
+                        Text(
+                            text = "Auto · ${"%.1f".format(monitorState.mode.intervalMs / 1000.0)}s",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     Text(
                         text = if (monitorState.lastUpdatedMs > 0L) {
-                            "Updated ${FormatUtils.formatTimeShort(monitorState.lastUpdatedMs)} · ${monitorState.mode.summary}"
+                            "Last updated: ${FormatUtils.formatTimeShort(monitorState.lastUpdatedMs)}"
                         } else {
                             "Initializing real-time sampling…"
                         },
@@ -137,17 +156,6 @@ fun DeviceMonitorScreen(
                             tint = semantic.cyanAccent,
                         )
                     }
-                }
-            }
-
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(MonitorMode.entries) { mode ->
-                    FilterChip(
-                        selected = monitorState.mode == mode,
-                        onClick = { onSelectMode(mode) },
-                        label = { Text(mode.label, maxLines = 1) },
-                        modifier = Modifier.testTag("monitor_mode_${mode.name.lowercase()}"),
-                    )
                 }
             }
         }
@@ -221,9 +229,6 @@ fun DeviceMonitorScreen(
                 }
             }
 
-            item {
-                DisclaimerBanner(text = stringResource(R.string.msg_device_monitor_disclaimer))
-            }
             item { Spacer(Modifier.height(12.dp)) }
         }
     }

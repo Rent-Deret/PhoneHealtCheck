@@ -40,7 +40,10 @@ class DeviceMonitorEngine(
     private var prevTotalTicks: CpuTicks? = null
     private val prevCoreTicks = mutableMapOf<Int, CpuTicks>()
 
-    fun sampleCpu(previousHistory: List<Float> = emptyList()): CpuMonitorSnapshot {
+    fun sampleCpu(
+        previousHistory: List<Float> = emptyList(),
+        previousFrequencyHistory: List<Float> = emptyList(),
+    ): CpuMonitorSnapshot {
         val now = System.currentTimeMillis()
         val model = cachedCpuModel ?: readCpuModel().also { cachedCpuModel = it }
         val arch = cachedCpuArch ?: readCpuArchitecture().also { cachedCpuArch = it }
@@ -56,14 +59,18 @@ class DeviceMonitorEngine(
             val curFreq = readLongFile("/sys/devices/system/cpu/cpu$idx/cpufreq/scaling_cur_freq")?.takeIf { it > 0L }
             val maxFreq = readLongFile("/sys/devices/system/cpu/cpu$idx/cpufreq/cpuinfo_max_freq")?.takeIf { it > 0L }
             val online = readLongFile("/sys/devices/system/cpu/cpu$idx/online")?.let { it == 1L }
+            val freqRatio = computeFrequencyRatioPct(curFreq, maxFreq)
             CpuCoreInfo(
                 coreIndex = idx,
                 usagePct = perCoreUsage[idx],
                 currentFreqKhz = curFreq,
                 maxFreqKhz = maxFreq,
+                frequencyRatioPct = freqRatio,
                 isOnline = online,
             )
         }
+
+        val (totalCurKhz, totalMaxKhz, aggregateRatioPct) = computeAggregateFrequencyActivity(coreInfos)
 
         val onlineCount = parseCpuRangeCount(readTextFile("/sys/devices/system/cpu/online"))
             ?: coreInfos.count { it.isOnline == true }.takeIf { it > 0 }
@@ -75,6 +82,11 @@ class DeviceMonitorEngine(
         } else {
             previousHistory
         }
+        val nextFreqHistory = if (aggregateRatioPct != null) {
+            (previousFrequencyHistory + aggregateRatioPct).takeLast(HISTORY_LIMIT)
+        } else {
+            previousFrequencyHistory
+        }
 
         val note = when {
             totalUsage != null && perCoreUsage.isNotEmpty() ->
@@ -82,7 +94,7 @@ class DeviceMonitorEngine(
             totalUsage != null ->
                 "Real total CPU utilization from /proc/stat delta. Per-core counters unavailable."
             !statResult.fileReadable ->
-                "Live CPU % unavailable: /proc/stat is restricted by Android SELinux (non-root). Frequencies shown when exposed."
+                "Live CPU % unavailable: /proc/stat is restricted by Android SELinux (non-root). Frequency activity shown when exposed."
             else ->
                 "Baseline /proc/stat sample recorded; waiting for next tick delta."
         }
@@ -97,6 +109,10 @@ class DeviceMonitorEngine(
             perCoreUsageSupported = perCoreUsage.isNotEmpty(),
             currentFreqKhz = curFreqPrimary,
             maxFreqKhz = maxFreqPrimary,
+            totalCurrentFreqKhz = totalCurKhz,
+            totalMaxFreqKhz = totalMaxKhz,
+            aggregateFrequencyRatioPct = aggregateRatioPct,
+            frequencyHistory = nextFreqHistory,
             temperatureC = cpuTemp,
             loadAverage = loadAvg,
             usageHistory = nextHistory,
@@ -345,6 +361,30 @@ class DeviceMonitorEngine(
             if (dTotal <= 0L) return null
             val dIdle = (current.idle - previous.idle).coerceIn(0L, dTotal)
             return (((dTotal - dIdle).toFloat() / dTotal.toFloat()) * 100f).coerceIn(0f, 100f)
+        }
+
+        internal fun computeFrequencyRatioPct(currentFreqKhz: Long?, maxFreqKhz: Long?): Float? {
+            if (currentFreqKhz == null || maxFreqKhz == null || currentFreqKhz <= 0L || maxFreqKhz <= 0L) {
+                return null
+            }
+            return ((currentFreqKhz.toFloat() / maxFreqKhz.toFloat()) * 100f).coerceIn(0f, 100f)
+        }
+
+        internal fun computeAggregateFrequencyActivity(
+            cores: List<CpuCoreInfo>,
+        ): Triple<Long?, Long?, Float?> {
+            val onlineWithBoth = cores.filter { core ->
+                core.isOnline != false &&
+                    core.currentFreqKhz != null && core.currentFreqKhz > 0L &&
+                    core.maxFreqKhz != null && core.maxFreqKhz > 0L
+            }
+            if (onlineWithBoth.isEmpty()) return Triple(null, null, null)
+            val totalCur = onlineWithBoth.sumOf { it.currentFreqKhz!! }
+            val totalMax = onlineWithBoth.sumOf { it.maxFreqKhz!! }
+            val ratio = if (totalMax > 0L) {
+                ((totalCur.toFloat() / totalMax.toFloat()) * 100f).coerceIn(0f, 100f)
+            } else null
+            return Triple(totalCur, totalMax, ratio)
         }
 
         internal fun computeMemoryUsagePercent(totalBytes: Long, availableBytes: Long): Float {

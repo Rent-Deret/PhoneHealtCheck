@@ -44,7 +44,8 @@ import com.example.domain.model.PermissionCapabilityItem
 import com.example.domain.model.PermissionCategory
 import com.example.domain.model.TempUnit
 import com.example.domain.model.ThemeMode
-import com.example.ui.components.DisclaimerBanner
+import com.example.domain.model.WarningRegistry
+import com.example.ui.components.ContextualWarningIconButton
 import com.example.ui.components.MetricReadoutRow
 import com.example.ui.components.SectionCard
 import com.example.ui.components.StatusPill
@@ -286,7 +287,14 @@ fun SettingsScreen(
         // Privacy & Local Data
         item {
             SectionCard {
-                Text("Privacy & Local Data", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Privacy & Local Data", style = MaterialTheme.typography.titleMedium)
+                    ContextualWarningIconButton(warning = WarningRegistry.settingsNoRoot)
+                }
                 MetricReadoutRow("Data Processing", "100% On-Device", valueColor = semantic.healthy)
                 MetricReadoutRow("Cloud Upload", "Disabled by Default", valueColor = semantic.healthy)
                 MetricReadoutRow("Root Access Required", "Never", valueColor = semantic.healthy)
@@ -296,10 +304,6 @@ fun SettingsScreen(
                     shape = RoundedCornerShape(12.dp),
                 ) { Text("Delete Local Diagnostic History") }
             }
-        }
-
-        item {
-            DisclaimerBanner(text = stringResource(R.string.msg_no_root_required))
         }
 
         item { Spacer(Modifier.height(12.dp)) }

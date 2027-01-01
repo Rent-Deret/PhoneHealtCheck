@@ -39,8 +39,9 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.domain.engine.DeviceCompatibilityLayer
 import com.example.domain.model.DataSourceType
+import com.example.domain.model.WarningRegistry
 import com.example.ui.PhoneCareUiState
-import com.example.ui.components.DisclaimerBanner
+import com.example.ui.components.ContextualWarningIconButton
 import com.example.ui.components.MetricReadoutRow
 import com.example.ui.components.ProgressMetricBar
 import com.example.ui.components.SectionCard
@@ -92,7 +93,13 @@ fun StorageHealthScreen(
                         Icon(Icons.Rounded.Storage, contentDescription = null, tint = condColor)
                         Text("Internal Storage", style = MaterialTheme.typography.titleLarge)
                     }
-                    StatusPill(text = storage.condition.label, color = condColor)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        ContextualWarningIconButton(warning = WarningRegistry.storageNandWear)
+                        StatusPill(text = storage.condition.label, color = condColor)
+                    }
                 }
                 Text(
                     text = "${storage.usagePercentage.roundToInt()}% Used",
@@ -213,10 +220,6 @@ fun StorageHealthScreen(
                     }
                 }
             }
-        }
-
-        item {
-            DisclaimerBanner(text = stringResource(R.string.msg_storage_disclaimer))
         }
 
         item { Spacer(Modifier.height(12.dp)) }

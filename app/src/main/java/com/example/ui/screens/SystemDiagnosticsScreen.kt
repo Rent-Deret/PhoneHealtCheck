@@ -21,9 +21,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.engine.DeviceCompatibilityLayer
+import com.example.domain.model.WarningRegistry
 import com.example.ui.PhoneCareUiState
+import com.example.ui.components.ContextualWarningIconButton
 import com.example.ui.components.DataSourceBadge
-import com.example.ui.components.DisclaimerBanner
 import com.example.ui.components.SectionCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.severityColor
@@ -40,7 +41,18 @@ fun SystemDiagnosticsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            DisclaimerBanner(text = stringResource(R.string.msg_driver_disclaimer))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "System Health Checks",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                ContextualWarningIconButton(warning = WarningRegistry.systemDriverKernel)
+            }
         }
 
         items(state.systemChecks, key = { it.id }) { check ->

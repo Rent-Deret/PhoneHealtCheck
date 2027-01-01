@@ -68,7 +68,8 @@ import com.example.domain.model.SectorScanSession
 import com.example.domain.model.SectorStatus
 import com.example.ui.PhoneCareUiState
 import com.example.ui.components.DataSourceBadge
-import com.example.ui.components.DisclaimerBanner
+import com.example.domain.model.WarningRegistry
+import com.example.ui.components.ContextualWarningIconButton
 import com.example.ui.components.MetricReadoutRow
 import com.example.ui.components.ProgressMetricBar
 import com.example.ui.components.SectionCard
@@ -196,17 +197,17 @@ fun BatterySectorScannerContent(
             }
         }
 
-        // Virtual Sectors Clarification
-        item {
-            DisclaimerBanner(
-                text = "Lithium-ion batteries do not contain physical HDD sectors or separate addressable cells. Each sector represents a real State-of-Charge observation range collected passively during normal use or charging.",
-            )
-        }
-
         // Mode Selector & Controls
         item {
             SectionCard {
-                Text("Scan Mode", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Scan Mode", style = MaterialTheme.typography.titleMedium)
+                    ContextualWarningIconButton(warning = WarningRegistry.batterySectorInfo)
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

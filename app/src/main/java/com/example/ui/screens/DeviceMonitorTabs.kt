@@ -305,14 +305,61 @@ fun LazyListScope.cpuMonitorTabContent(
     }
 
     item {
+        val semantic = PhoneCareColors.semantic
+        SectionCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("CPU Frequency Activity", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Clock scaling ratio (distinct from actual CPU utilization)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                StatusPill(
+                    text = cpu.aggregateFrequencyRatioPct?.let { "${"%.1f".format(it)}%" } ?: "Unavailable",
+                    color = if (cpu.aggregateFrequencyRatioPct != null) semantic.info else semantic.unsupported,
+                )
+            }
+            MetricReadoutRow(
+                "Current Total Frequency",
+                cpu.totalCurrentFreqKhz?.let { formatFreqKhz(it) } ?: "Unavailable",
+                sourceBadge = if (cpu.totalCurrentFreqKhz != null) DataSourceType.MEASURED else DataSourceType.UNSUPPORTED,
+            )
+            MetricReadoutRow(
+                "Maximum Total Frequency",
+                cpu.totalMaxFreqKhz?.let { formatFreqKhz(it) } ?: "Unavailable",
+                sourceBadge = if (cpu.totalMaxFreqKhz != null) DataSourceType.MEASURED else DataSourceType.UNSUPPORTED,
+            )
+            MetricReadoutRow(
+                "Aggregate Frequency Ratio",
+                cpu.aggregateFrequencyRatioPct?.let { "${"%.1f".format(it)}%" } ?: "Unavailable",
+                valueColor = if (cpu.aggregateFrequencyRatioPct != null) semantic.info else semantic.unsupported,
+            )
+            TelemetryLineChart(
+                values = cpu.frequencyHistory,
+                lineColor = semantic.info,
+                unitLabel = "%",
+                title = "Historical Frequency Activity Graph",
+                emptyMessage = "Collecting live online core frequency samples from sysfs (if exposed).",
+            )
+        }
+    }
+
+    item {
+        val semantic = PhoneCareColors.semantic
         SectionCard {
             Text(
-                text = if (cpu.perCoreUsageSupported) "Per-Core Utilization & Clocks" else "Per-Core Frequencies",
+                text = if (cpu.perCoreUsageSupported) "Per-Core Utilization & Frequency" else "Per-Core Frequencies & Activity Ratio",
                 style = MaterialTheme.typography.titleMedium,
             )
             if (!cpu.perCoreUsageSupported) {
                 Text(
-                    text = "Per-core CPU % is never estimated from clock frequency. Only real sysfs frequencies are displayed below when exposed.",
+                    text = "Per-core CPU % is never estimated from clock frequency. Frequency ratio shows current clock relative to each core's max clock.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -325,17 +372,24 @@ fun LazyListScope.cpuMonitorTabContent(
                         core.currentFreqKhz != null -> formatFreqKhz(core.currentFreqKhz)
                         else -> "Freq N/A"
                     }
-                    val usageText = core.usagePct?.let { "${"%.1f".format(it)}%" } ?: "Usage N/A"
+                    val offlineSuffix = if (core.isOnline == false) " (Offline)" else ""
                     if (core.usagePct != null) {
                         ProgressMetricBar(
-                            label = "Core ${core.coreIndex} · $freqText",
-                            valueText = usageText,
+                            label = "Core ${core.coreIndex}$offlineSuffix · $freqText (Util)",
+                            valueText = "${"%.1f".format(core.usagePct)}%",
                             progress = core.usagePct / 100f,
-                            color = PhoneCareColors.semantic.cyanAccent,
+                            color = semantic.cyanAccent,
+                        )
+                    } else if (core.frequencyRatioPct != null) {
+                        ProgressMetricBar(
+                            label = "Core ${core.coreIndex}$offlineSuffix · $freqText (Freq)",
+                            valueText = "${"%.1f".format(core.frequencyRatioPct)}%",
+                            progress = core.frequencyRatioPct / 100f,
+                            color = semantic.info,
                         )
                     } else {
                         MetricReadoutRow(
-                            label = "Core ${core.coreIndex}${if (core.isOnline == false) " (Offline)" else ""}",
+                            label = "Core ${core.coreIndex}$offlineSuffix",
                             value = freqText,
                         )
                     }

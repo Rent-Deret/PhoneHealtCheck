@@ -55,8 +55,9 @@ import com.example.domain.engine.DeviceCompatibilityLayer
 import com.example.domain.model.OperationAccessLabel
 import com.example.domain.model.OptimizationAction
 import com.example.domain.model.VerificationStatus
+import com.example.domain.model.WarningRegistry
 import com.example.ui.PhoneCareUiState
-import com.example.ui.components.DisclaimerBanner
+import com.example.ui.components.ContextualWarningIconButton
 import com.example.ui.components.SectionCard
 import com.example.ui.components.StatusPill
 import com.example.ui.components.severityColor
@@ -129,10 +130,6 @@ fun RepairAssistantScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
-            DisclaimerBanner(text = stringResource(R.string.msg_driver_disclaimer))
-        }
-
         // Filter & Verify header
         item {
             SectionCard {
@@ -141,7 +138,12 @@ fun RepairAssistantScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Adaptive Repair & Optimization", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Adaptive Repair & Optimization",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ContextualWarningIconButton(warning = WarningRegistry.repairDriverKernel)
                     TextButton(
                         onClick = onRefreshVerification,
                         modifier = Modifier

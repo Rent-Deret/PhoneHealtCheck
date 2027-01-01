@@ -35,6 +35,7 @@ import com.example.domain.model.KernelNodeStatus
 import com.example.domain.model.KernelSnapshot
 import com.example.domain.model.MeasuredValue
 import com.example.domain.model.SourceConfidence
+import com.example.domain.model.WarningInfo
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.PhoneCareColors
 import com.example.util.FormatUtils
@@ -194,6 +195,7 @@ private fun TechnicalKvLine(label: String, value: String) {
 fun KernelAccessMatrixCard(
     snapshot: KernelSnapshot,
     modifier: Modifier = Modifier,
+    infoWarning: WarningInfo? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val semantic = PhoneCareColors.semantic
@@ -218,6 +220,9 @@ fun KernelAccessMatrixCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+                if (infoWarning != null) {
+                    ContextualWarningIconButton(warning = infoWarning)
                 }
                 Icon(
                     imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,

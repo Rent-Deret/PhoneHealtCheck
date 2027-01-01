@@ -44,8 +44,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.domain.model.HardwareTestResult
+import com.example.domain.model.WarningRegistry
 import com.example.ui.PhoneCareUiState
-import com.example.ui.components.DisclaimerBanner
+import com.example.ui.components.ContextualWarningIconButton
 import com.example.ui.components.SectionCard
 import com.example.ui.components.StatusPill
 import com.example.ui.navigation.AppDestination
@@ -115,9 +116,18 @@ fun HardwareTestScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            DisclaimerBanner(
-                text = "Permissions (Camera, Microphone) are requested strictly when you start those specific tests. PhoneCareCheck does not record or save audio/video.",
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Hardware Checks",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                ContextualWarningIconButton(warning = WarningRegistry.hardwareTestPermissions)
+            }
         }
 
         if (permissionNotice != null) {

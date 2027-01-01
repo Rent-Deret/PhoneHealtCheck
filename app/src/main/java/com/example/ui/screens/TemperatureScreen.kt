@@ -22,8 +22,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.AppPreferences
 import com.example.domain.model.DataSourceType
+import com.example.domain.model.WarningRegistry
 import com.example.ui.PhoneCareUiState
-import com.example.ui.components.DisclaimerBanner
+import com.example.ui.components.ContextualWarningIconButton
 import com.example.ui.components.MetricReadoutRow
 import com.example.ui.components.SectionCard
 import com.example.ui.components.StatusPill
@@ -108,7 +109,14 @@ fun TemperatureScreen(
 
         item {
             SectionCard {
-                Text("Available Thermal Sources", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Available Thermal Sources", style = MaterialTheme.typography.titleMedium)
+                    ContextualWarningIconButton(warning = WarningRegistry.thermalSelinux)
+                }
                 MetricReadoutRow(
                     label = "Battery Temperature",
                     value = FormatUtils.formatTemperature(thermal.batteryTempC, preferences.tempUnit),
@@ -163,12 +171,6 @@ fun TemperatureScreen(
                     Text("• Never place an overheating phone in a refrigerator or freezer (condensation damages electronics).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-        }
-
-        item {
-            DisclaimerBanner(
-                text = "Modern Android restricts direct access to CPU/GPU die thermal nodes via SELinux. PhoneCareCheck never fabricates unavailable chip temperatures.",
-            )
         }
 
         item { Spacer(Modifier.height(12.dp)) }

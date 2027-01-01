@@ -41,8 +41,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.domain.engine.DeviceCompatibilityLayer
+import com.example.domain.model.WarningRegistry
 import com.example.ui.PhoneCareUiState
-import com.example.ui.components.DisclaimerBanner
+import com.example.ui.components.ContextualWarningIconButton
 import com.example.ui.components.MetricReadoutRow
 import com.example.ui.components.SectionCard
 import com.example.ui.theme.PhoneCareColors
@@ -274,7 +275,14 @@ fun DisplayDiagnosticsScreen(
 
         item {
             SectionCard {
-                Text("Color Profile Guidance", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Color Profile Guidance", style = MaterialTheme.typography.titleMedium)
+                    ContextualWarningIconButton(warning = WarningRegistry.displayColorCalibration)
+                }
                 Text(
                     text = state.oemProfile?.displayCalibrationNote ?: "Adjust display color mode in Android Display Settings.",
                     style = MaterialTheme.typography.bodySmall,
@@ -288,12 +296,6 @@ fun DisplayDiagnosticsScreen(
                     Text("Open Display Settings")
                 }
             }
-        }
-
-        item {
-            DisclaimerBanner(
-                text = "Standard Android apps cannot modify low-level display panel color calibration matrices. Use these manual test patterns together with your device's built-in Display settings.",
-            )
         }
 
         item { Spacer(Modifier.height(12.dp)) }

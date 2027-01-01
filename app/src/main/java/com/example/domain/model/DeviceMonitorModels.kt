@@ -33,6 +33,7 @@ data class CpuCoreInfo(
     val usagePct: Float? = null,
     val currentFreqKhz: Long? = null,
     val maxFreqKhz: Long? = null,
+    val frequencyRatioPct: Float? = null,
     val isOnline: Boolean? = null,
 )
 
@@ -46,6 +47,10 @@ data class CpuMonitorSnapshot(
     val perCoreUsageSupported: Boolean = false,
     val currentFreqKhz: Long? = null,
     val maxFreqKhz: Long? = null,
+    val totalCurrentFreqKhz: Long? = null,
+    val totalMaxFreqKhz: Long? = null,
+    val aggregateFrequencyRatioPct: Float? = null,
+    val frequencyHistory: List<Float> = emptyList(),
     val temperatureC: Float? = null,
     val loadAverage: String? = null,
     val usageHistory: List<Float> = emptyList(),

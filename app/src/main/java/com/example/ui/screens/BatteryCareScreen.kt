@@ -40,8 +40,9 @@ import com.example.domain.model.BatteryTelemetry
 import com.example.domain.model.DataSourceType
 import com.example.domain.model.SectorRunState
 import com.example.domain.model.SourceConfidence
+import com.example.domain.model.WarningRegistry
 import com.example.ui.PhoneCareUiState
-import com.example.ui.components.DisclaimerBanner
+import com.example.ui.components.ContextualWarningIconButton
 import com.example.ui.components.ExpandableMeasuredMetricRow
 import com.example.ui.components.KernelAccessMatrixCard
 import com.example.ui.components.MetricReadoutRow
@@ -259,15 +260,28 @@ fun BatteryCareScreen(
                     // Layer 2 Read-Only Linux Kernel Probe Matrix
                     if (state.kernelSnapshot.probes.isNotEmpty()) {
                         item {
-                            KernelAccessMatrixCard(snapshot = state.kernelSnapshot)
+                            KernelAccessMatrixCard(
+                                snapshot = state.kernelSnapshot,
+                                infoWarning = WarningRegistry.batteryKernelAccess(state.oemProfile?.currentReportingNote),
+                            )
                         }
-                    }
-
-                    item {
-                        DisclaimerBanner(
-                            text = state.oemProfile?.currentReportingNote
-                                ?: "Battery current, charge counter, and cycle count availability depends on your phone manufacturer's kernel implementation.",
-                        )
+                    } else {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Kernel & Hardware Access",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                ContextualWarningIconButton(
+                                    warning = WarningRegistry.batteryKernelAccess(state.oemProfile?.currentReportingNote),
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -280,7 +294,18 @@ fun BatteryCareScreen(
                     val anomalies = state.batteryReport?.anomalies.orEmpty()
 
                     item {
-                        DisclaimerBanner(text = stringResource(R.string.msg_battery_calibration_disclaimer))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Calibration Diagnostics",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                            ContextualWarningIconButton(warning = WarningRegistry.batteryCalibration)
+                        }
                     }
 
                     // STAGE 1 — Baseline Measurement
