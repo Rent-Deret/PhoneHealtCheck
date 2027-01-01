@@ -40,6 +40,8 @@ import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.local.AppPreferences
 import com.example.domain.engine.DeviceCompatibilityLayer
+import com.example.domain.model.PermissionCapabilityItem
+import com.example.domain.model.PermissionCategory
 import com.example.domain.model.TempUnit
 import com.example.domain.model.ThemeMode
 import com.example.ui.components.DisclaimerBanner
@@ -47,11 +49,19 @@ import com.example.ui.components.MetricReadoutRow
 import com.example.ui.components.SectionCard
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.PhoneCareColors
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.font.FontWeight
+import android.net.Uri
+import android.content.Intent
 import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
     preferences: AppPreferences,
+    permissionCapabilities: List<PermissionCapabilityItem> = emptyList(),
+    onRefreshVerification: () -> Unit = {},
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetTempUnit: (TempUnit) -> Unit,
     onSetSamplingInterval: (Int) -> Unit,
@@ -172,48 +182,102 @@ fun SettingsScreen(
             }
         }
 
-        // Transparent Permissions Hub
+        // Adaptive 3-Category Permissions Hub
         item {
-            val camGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-            val micGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             SectionCard {
-                Text("Permission Explanations", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Adaptive Permissions Matrix", style = MaterialTheme.typography.titleMedium)
+                    TextButton(
+                        onClick = onRefreshVerification,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("settings_recheck_permissions"),
+                    ) { Text("Verify") }
+                }
                 Text(
-                    "PhoneCareCheck requests permissions strictly on demand. Battery, storage, thermal, device info, and sensors work with zero dangerous permissions.",
+                    "Clear separation between read-only hardware access, optional user-authorized settings, and operations blocked without root.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Camera (Hardware Test only)", style = MaterialTheme.typography.bodySmall)
-                    StatusPill(
-                        text = if (camGranted) "Granted" else "Not Requested",
-                        color = if (camGranted) semantic.healthy else semantic.unsupported,
-                    )
+                PermissionCategory.entries.forEach { category ->
+                    val items = permissionCapabilities.filter { it.category == category }
+                    if (items.isNotEmpty()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Text(
+                            text = category.label.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = semantic.cyanAccent,
+                        )
+                        items.forEach { item ->
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    StatusPill(
+                                        text = item.statusLabel,
+                                        color = when {
+                                            category == PermissionCategory.PROTECTED_SYSTEM_KERNEL -> semantic.unsupported
+                                            item.isGrantedOrAvailable -> semantic.healthy
+                                            else -> semantic.warning
+                                        },
+                                    )
+                                }
+                                Text(
+                                    text = item.explanation,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (!item.safeAlternative.isNullOrBlank()) {
+                                    Text(
+                                        text = "Alternative: ${item.safeAlternative}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = semantic.info,
+                                    )
+                                }
+                                if (item.requiresWriteSettings && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val intent = Intent(
+                                                Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                                                Uri.parse("package:${context.packageName}"),
+                                            ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                                            runCatching { context.startActivity(intent) }
+                                                .onFailure { DeviceCompatibilityLayer.openSettingsSafely(context, Settings.ACTION_SETTINGS) }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("settings_write_settings_button"),
+                                        shape = RoundedCornerShape(10.dp),
+                                    ) {
+                                        Text(if (item.isGrantedOrAvailable) "Review Modify System Settings" else "Authorize Modify System Settings")
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Microphone (dB Test only)", style = MaterialTheme.typography.bodySmall)
-                    StatusPill(
-                        text = if (micGranted) "Granted" else "Not Requested",
-                        color = if (micGranted) semantic.healthy else semantic.unsupported,
-                    )
-                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 OutlinedButton(
                     onClick = {
-                        val intent = android.content.Intent(
+                        val intent = Intent(
                             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            android.net.Uri.fromParts("package", context.packageName, null),
-                        ).apply { addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK) }
+                            Uri.fromParts("package", context.packageName, null),
+                        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
                         runCatching { context.startActivity(intent) }
                     },
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp),
                 ) { Text("Open Android App Settings") }
             }

@@ -378,6 +378,7 @@ fun PhoneCareRoot(viewModel: PhoneCareViewModel) {
                                     )
                                     AppDestination.REPAIR_ASSISTANT -> RepairAssistantScreen(
                                         state = state,
+                                        onRefreshVerification = viewModel::refreshPermissionsAndVerification,
                                         modifier = contentModifier,
                                     )
                                     AppDestination.REPORTS -> ReportsScreen(
@@ -391,6 +392,8 @@ fun PhoneCareRoot(viewModel: PhoneCareViewModel) {
                                     )
                                     AppDestination.SETTINGS -> SettingsScreen(
                                         preferences = preferences,
+                                        permissionCapabilities = state.permissionCapabilities,
+                                        onRefreshVerification = viewModel::refreshPermissionsAndVerification,
                                         onSetThemeMode = viewModel::setThemeMode,
                                         onSetTempUnit = viewModel::setTempUnit,
                                         onSetSamplingInterval = viewModel::setSamplingInterval,

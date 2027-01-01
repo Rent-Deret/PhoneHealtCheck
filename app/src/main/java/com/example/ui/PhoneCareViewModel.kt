@@ -12,18 +12,24 @@ import com.example.data.local.BatteryHistoryEntity
 import com.example.data.local.ThermalHistoryEntity
 import com.example.domain.engine.BatterySectorDiagnosticEngine
 import com.example.domain.engine.BatterySurfaceScannerEngine
+import com.example.domain.engine.ConditionBasedOptimizationEngine
 import com.example.domain.engine.DeviceCompatibilityLayer
 import com.example.domain.engine.DiagnosticCoreEngine
 import com.example.domain.model.BatteryCalibrationAnalysis
 import com.example.domain.model.BatteryHealthSupplement
+import com.example.domain.model.BatteryMeasurementReport
 import com.example.domain.model.BatterySamplePoint
 import com.example.domain.model.BatterySectorReport
 import com.example.domain.model.BatteryTelemetry
 import com.example.domain.model.DeviceSpecInfo
+import com.example.domain.model.DisplayConditionInfo
 import com.example.domain.model.FullDiagnosticReport
 import com.example.domain.model.HardwareTestItem
 import com.example.domain.model.HardwareTestResult
+import com.example.domain.model.KernelSnapshot
 import com.example.domain.model.OemProfile
+import com.example.domain.model.OptimizationAction
+import com.example.domain.model.PermissionCapabilityItem
 import com.example.domain.model.RepairRecommendation
 import com.example.domain.model.SectorObservation
 import com.example.domain.model.SectorRunState
@@ -114,6 +120,12 @@ data class PhoneCareUiState(
     val selectedSurfaceBlockId: Int? = null,
     val surfaceScanMessage: String? = null,
     val surfaceAvailableObservations: Int = 0,
+    // Kernel-aware multi-layer diagnostics & adaptive permissions
+    val batteryReport: BatteryMeasurementReport? = null,
+    val kernelSnapshot: KernelSnapshot = KernelSnapshot(),
+    val displayCondition: DisplayConditionInfo = DisplayConditionInfo(),
+    val optimizationActions: List<OptimizationAction> = emptyList(),
+    val permissionCapabilities: List<PermissionCapabilityItem> = emptyList(),
 )
 
 class PhoneCareViewModel(
@@ -172,11 +184,21 @@ class PhoneCareViewModel(
     }
 
     private fun initializeHardwareSnapshot() {
-        val battery = container.batteryProvider.readSnapshot()
+        val kernelSnapshot = container.kernelAccess.probeKernelSnapshot()
+        val batteryReport = container.batteryMeasurementEngine.measure(
+            kernelSnapshot = kernelSnapshot,
+            historicalObservations = cachedSectorObservations,
+        )
+        val battery = batteryReport.telemetry
         val device = container.deviceInfoProvider.readDeviceSpec(battery.technology)
         val oem = DeviceCompatibilityLayer.resolveProfile(device.manufacturer, device.brand)
         val thermal = container.thermalProvider.readSnapshot(battery.temperatureC, battery.isCharging)
         val sensors = container.sensorProvider.listAllSensors()
+        val displayCond = container.permissionManager.readDisplayConditionInfo()
+        val permMatrix = container.permissionManager.buildCapabilityMatrix(
+            kernelReadableCount = kernelSnapshot.readableNodeCount,
+            kernelDeniedCount = kernelSnapshot.deniedNodeCount,
+        )
 
         val initialTests = listOf(
             HardwareTestItem(
@@ -268,6 +290,10 @@ class PhoneCareViewModel(
                 deviceSpec = device,
                 oemProfile = oem,
                 battery = battery,
+                batteryReport = batteryReport,
+                kernelSnapshot = kernelSnapshot,
+                displayCondition = displayCond,
+                permissionCapabilities = permMatrix,
                 thermal = thermal,
                 sensors = sensors,
                 hardwareTests = initialTests,
@@ -278,7 +304,7 @@ class PhoneCareViewModel(
 
         viewModelScope.launch {
             val storage = container.storageProvider.readMetrics()
-            updateComputedDiagnostics(battery, device, storage, thermal, oem)
+            updateComputedDiagnostics(battery, device, storage, thermal, oem, kernelSnapshot, displayCond, batteryReport.anomalies)
         }
     }
 
@@ -299,7 +325,12 @@ class PhoneCareViewModel(
     }
 
     private suspend fun pollTelemetryOnce(forceStorageRefresh: Boolean = false) {
-        val battery = container.batteryProvider.readSnapshot()
+        val kernelSnapshot = container.kernelAccess.probeKernelSnapshot()
+        val batteryReport = container.batteryMeasurementEngine.measure(
+            kernelSnapshot = kernelSnapshot,
+            historicalObservations = mergedRealObservations(),
+        )
+        val battery = batteryReport.telemetry
         val device = container.deviceInfoProvider.readDeviceSpec(battery.technology)
         val oem = _uiState.value.oemProfile ?: DeviceCompatibilityLayer.resolveProfile(device.manufacturer, device.brand)
         val thermal = container.thermalProvider.readSnapshot(battery.temperatureC, battery.isCharging)
@@ -308,6 +339,11 @@ class PhoneCareViewModel(
         } else {
             _uiState.value.storage!!
         }
+        val displayCond = container.permissionManager.readDisplayConditionInfo()
+        val permMatrix = container.permissionManager.buildCapabilityMatrix(
+            kernelReadableCount = kernelSnapshot.readableNodeCount,
+            kernelDeniedCount = kernelSnapshot.deniedNodeCount,
+        )
 
         val sample = BatterySamplePoint(
             timestampMs = battery.timestampMs,
@@ -330,6 +366,10 @@ class PhoneCareViewModel(
         _uiState.update {
             it.copy(
                 battery = battery,
+                batteryReport = batteryReport,
+                kernelSnapshot = kernelSnapshot,
+                displayCondition = displayCond,
+                permissionCapabilities = permMatrix,
                 deviceSpec = device,
                 oemProfile = oem,
                 thermal = thermal,
@@ -341,7 +381,7 @@ class PhoneCareViewModel(
             )
         }
 
-        updateComputedDiagnostics(battery, device, storage, thermal, oem)
+        updateComputedDiagnostics(battery, device, storage, thermal, oem, kernelSnapshot, displayCond, batteryReport.anomalies)
 
         // Passive real-time Battery Sector Scanner collection when actively scanning
         if (_uiState.value.sectorRunState == SectorRunState.SCANNING) {
@@ -362,11 +402,16 @@ class PhoneCareViewModel(
             _uiState.update { it.copy(surfaceAvailableObservations = cachedSectorObservations.size) }
         }
 
-        // Persist history to Room every ~15 seconds so charts accumulate cleanly without spamming I/O
+        // Persist history to Room every ~15 seconds (repository also deduplicates and enforces min interval)
         val now = System.currentTimeMillis()
         if (now - lastDbPersistMs >= 15_000L) {
             lastDbPersistMs = now
-            container.diagnosticRepository.recordBatterySample(battery)
+            container.diagnosticRepository.recordBatterySample(
+                telemetry = battery,
+                sourceName = batteryReport.healthCalculation.source.name,
+                confidenceName = batteryReport.healthCalculation.confidence.name,
+                anomalies = batteryReport.anomalies,
+            )
             container.diagnosticRepository.recordThermalSample(thermal)
         }
     }
@@ -428,7 +473,10 @@ class PhoneCareViewModel(
 
     fun startSectorScan() {
         val state = _uiState.value
-        val battery = container.batteryProvider.readSnapshot()
+        val battery = container.batteryMeasurementEngine.measure(
+            kernelSnapshot = _uiState.value.kernelSnapshot,
+            historicalObservations = cachedSectorObservations,
+        ).telemetry
         val now = System.currentTimeMillis()
         viewModelScope.launch {
             val obs = BatterySectorDiagnosticEngine.observationFromTelemetry(battery)
@@ -658,7 +706,10 @@ class PhoneCareViewModel(
     fun startOrRestartSurfaceScan() {
         val current = _uiState.value.surfaceSession
         val now = System.currentTimeMillis()
-        val battery = container.batteryProvider.readSnapshot()
+        val battery = container.batteryMeasurementEngine.measure(
+            kernelSnapshot = _uiState.value.kernelSnapshot,
+            historicalObservations = mergedRealObservations(),
+        ).telemetry
         viewModelScope.launch {
             val obs = BatterySectorDiagnosticEngine.observationFromTelemetry(battery)
             cachedSectorObservations = (listOf(obs) + cachedSectorObservations).take(1200)
@@ -913,9 +964,22 @@ class PhoneCareViewModel(
         storage: StorageMetrics,
         thermal: ThermalTelemetry,
         oem: OemProfile,
+        kernel: KernelSnapshot = _uiState.value.kernelSnapshot,
+        displayInfo: DisplayConditionInfo = _uiState.value.displayCondition,
+        batteryAnomalies: List<String> = _uiState.value.batteryReport?.anomalies.orEmpty(),
     ) {
         val systemChecks = DiagnosticCoreEngine.buildSystemChecks(device, battery, storage, thermal, oem)
         val repairRecs = DiagnosticCoreEngine.generateRepairRecommendations(device, battery, storage, thermal, oem)
+        val optActions = ConditionBasedOptimizationEngine.evaluate(
+            device = device,
+            battery = battery,
+            storage = storage,
+            thermal = thermal,
+            oemProfile = oem,
+            kernel = kernel,
+            displayInfo = displayInfo,
+            batteryAnomalies = batteryAnomalies,
+        )
         val snapshotReport = DiagnosticCoreEngine.runFullDiagnostic(device, battery, storage, thermal, oem)
 
         _uiState.update {
@@ -923,8 +987,15 @@ class PhoneCareViewModel(
                 storage = storage,
                 systemChecks = systemChecks,
                 repairRecommendations = repairRecs,
+                optimizationActions = optActions,
                 liveHealthScore = snapshotReport.overallScore,
             )
+        }
+    }
+
+    fun refreshPermissionsAndVerification() {
+        viewModelScope.launch {
+            pollTelemetryOnce(forceStorageRefresh = true)
         }
     }
 
@@ -969,7 +1040,11 @@ class PhoneCareViewModel(
         if (_uiState.value.isScanning) return
         viewModelScope.launch {
             _uiState.update { it.copy(isScanning = true, lastScanMessage = "Running hardware & system checks…") }
-            val battery = container.batteryProvider.readSnapshot()
+            val kernelSnapshot = container.kernelAccess.probeKernelSnapshot()
+            val battery = container.batteryMeasurementEngine.measure(
+                kernelSnapshot = kernelSnapshot,
+                historicalObservations = mergedRealObservations(),
+            ).telemetry
             val device = container.deviceInfoProvider.readDeviceSpec(battery.technology)
             val storage = container.storageProvider.readMetrics()
             val thermal = container.thermalProvider.readSnapshot(battery.temperatureC, battery.isCharging)

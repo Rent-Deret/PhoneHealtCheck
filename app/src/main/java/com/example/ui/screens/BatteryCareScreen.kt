@@ -39,12 +39,16 @@ import com.example.domain.model.SurfaceScanMode
 import com.example.domain.model.SurfaceScanSession
 import com.example.ui.PhoneCareUiState
 import com.example.ui.components.DisclaimerBanner
+import com.example.ui.components.ExpandableMeasuredMetricRow
+import com.example.ui.components.KernelAccessMatrixCard
 import com.example.ui.components.MetricReadoutRow
 import com.example.ui.components.ProgressMetricBar
 import com.example.ui.components.SectionCard
+import com.example.ui.components.SourceConfidenceBadge
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TelemetryLineChart
 import com.example.ui.components.batteryHealthColor
+import com.example.domain.model.SourceConfidence
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.PhoneCareColors
 import com.example.util.FormatUtils
@@ -206,43 +210,60 @@ fun BatteryCareScreen(
                         }
                     }
 
-                    // Detailed Hardware Specs
+                    // Detailed Hardware Specs (Expandable multi-layer source + confidence metadata)
                     item {
+                        val report = state.batteryReport
                         SectionCard {
-                            Text("Battery Diagnostics Details", style = MaterialTheme.typography.titleMedium)
-                            MetricReadoutRow("OS Health Status", battery.osHealthLabel, sourceBadge = DataSourceType.MANUFACTURER_REPORTED)
-                            MetricReadoutRow(
-                                "Voltage",
-                                battery.voltageMv?.let { "$it mV (${"%.2f".format(it / 1000f)} V)" } ?: "Unavailable",
-                                sourceBadge = if (battery.voltageMv != null) DataSourceType.MEASURED else DataSourceType.UNSUPPORTED,
-                            )
-                            MetricReadoutRow(
-                                "Temperature",
-                                FormatUtils.formatTemperature(battery.temperatureC, preferences.tempUnit),
-                                sourceBadge = if (battery.temperatureC != null) DataSourceType.MEASURED else DataSourceType.UNSUPPORTED,
-                            )
-                            MetricReadoutRow(
-                                "Charge Counter",
-                                battery.chargeCounterMah?.let { "$it mAh" } ?: "Unavailable",
-                                sourceBadge = if (battery.chargeCounterMah != null) DataSourceType.MEASURED else DataSourceType.UNSUPPORTED,
-                            )
-                            MetricReadoutRow(
-                                "Design Capacity",
-                                battery.estimatedDesignCapacityMah?.let { "$it mAh" } ?: "Unavailable",
-                                sourceBadge = battery.estimatedCapacitySource,
-                            )
-                            MetricReadoutRow(
-                                "Cycle Count",
-                                battery.cycleCount?.toString() ?: "Unavailable (Android 14+ / OEM)",
-                                sourceBadge = if (battery.cycleCount != null) DataSourceType.MANUFACTURER_REPORTED else DataSourceType.UNSUPPORTED,
-                            )
-                            MetricReadoutRow(
-                                "Est. Degradation",
-                                battery.estimatedDegradationPct?.let { "%.1f%% wear est.".format(it) } ?: "Needs ≥60% & counter",
-                                sourceBadge = if (battery.estimatedDegradationPct != null) DataSourceType.ESTIMATED else DataSourceType.UNSUPPORTED,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Battery Diagnostics Details", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "Tap any row",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (report != null && !report.healthCalculation.hasReliableHealth) {
+                                Text(
+                                    text = report.healthCalculation.displayStatus,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = semantic.warning,
+                                )
+                            }
+                            if (report != null && report.metrics.isNotEmpty()) {
+                                report.metrics.forEachIndexed { idx, metric ->
+                                    if (idx > 0) {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                    }
+                                    ExpandableMeasuredMetricRow(metric = metric)
+                                }
+                            } else {
+                                MetricReadoutRow("OS Health Status", battery.osHealthLabel, sourceBadge = DataSourceType.MANUFACTURER_REPORTED)
+                                MetricReadoutRow(
+                                    "Voltage",
+                                    battery.voltageMv?.let { "$it mV (${"%.2f".format(it / 1000f)} V)" } ?: "Unavailable",
+                                    sourceBadge = if (battery.voltageMv != null) DataSourceType.MEASURED else DataSourceType.UNSUPPORTED,
+                                )
+                                MetricReadoutRow(
+                                    "Temperature",
+                                    FormatUtils.formatTemperature(battery.temperatureC, preferences.tempUnit),
+                                    sourceBadge = if (battery.temperatureC != null) DataSourceType.MEASURED else DataSourceType.UNSUPPORTED,
+                                )
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                             MetricReadoutRow("Chemistry / Tech", battery.technology ?: "Unavailable")
                             MetricReadoutRow("Power Save Mode", if (battery.powerSaveMode) "Active" else "Off")
+                        }
+                    }
+
+                    // Layer 2 Read-Only Linux Kernel Probe Matrix
+                    if (state.kernelSnapshot.probes.isNotEmpty()) {
+                        item {
+                            KernelAccessMatrixCard(snapshot = state.kernelSnapshot)
                         }
                     }
 
@@ -562,6 +583,27 @@ fun BatteryCareScreen(
                                     Text(
                                         "T: ${FormatUtils.formatTemperature(item.temperatureC, preferences.tempUnit)}",
                                         style = MaterialTheme.typography.labelSmall,
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "Counter: ${item.chargeCounterMah?.let { "$it mAh" } ?: "N/A"} · ${item.sourceName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    val conf = runCatching { SourceConfidence.valueOf(item.confidenceName) }
+                                        .getOrDefault(SourceConfidence.UNAVAILABLE)
+                                    SourceConfidenceBadge(confidence = conf)
+                                }
+                                if (item.anomaliesSummary.isNotBlank()) {
+                                    Text(
+                                        text = "Anomaly: ${item.anomaliesSummary}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = semantic.warning,
                                     )
                                 }
                             }

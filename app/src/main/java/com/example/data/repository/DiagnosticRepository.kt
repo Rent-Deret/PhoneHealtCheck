@@ -96,7 +96,26 @@ class DiagnosticRepository(private val dao: DiagnosticDao) {
         dao.clearSurfaceScans()
     }
 
-    suspend fun recordBatterySample(telemetry: BatteryTelemetry) {
+    suspend fun recordBatterySample(
+        telemetry: BatteryTelemetry,
+        sourceName: String = "MEASURED",
+        confidenceName: String = "MEDIUM",
+        anomalies: List<String> = emptyList(),
+        minIntervalMs: Long = 10_000L,
+    ): Boolean {
+        val latest = dao.getLatestBatterySample()
+        if (latest != null) {
+            val dt = telemetry.timestampMs - latest.timestampMs
+            val exactDuplicate = latest.percentage == telemetry.percentage &&
+                latest.voltageMv == telemetry.voltageMv &&
+                latest.currentMa == telemetry.currentNowMa &&
+                latest.temperatureC == telemetry.temperatureC &&
+                latest.isCharging == telemetry.isCharging &&
+                dt in 0L..60_000L
+            if (dt in 0L until minIntervalMs || exactDuplicate) {
+                return false
+            }
+        }
         dao.insertBatterySample(
             BatteryHistoryEntity(
                 timestampMs = telemetry.timestampMs,
@@ -106,9 +125,14 @@ class DiagnosticRepository(private val dao: DiagnosticDao) {
                 temperatureC = telemetry.temperatureC,
                 isCharging = telemetry.isCharging,
                 statusLabel = telemetry.statusLabel,
+                chargeCounterMah = telemetry.chargeCounterMah,
+                sourceName = sourceName,
+                confidenceName = confidenceName,
+                anomaliesSummary = anomalies.joinToString(" | ").take(240),
             ),
         )
         dao.trimBatteryHistory()
+        return true
     }
 
     suspend fun recordThermalSample(telemetry: ThermalTelemetry) {

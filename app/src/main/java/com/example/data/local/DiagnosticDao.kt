@@ -23,6 +23,9 @@ interface DiagnosticDao {
     @Query("SELECT * FROM battery_history ORDER BY timestampMs DESC LIMIT 180")
     fun observeBatteryHistory(): Flow<List<BatteryHistoryEntity>>
 
+    @Query("SELECT * FROM battery_history ORDER BY timestampMs DESC LIMIT 1")
+    suspend fun getLatestBatterySample(): BatteryHistoryEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBatterySample(sample: BatteryHistoryEntity)
 

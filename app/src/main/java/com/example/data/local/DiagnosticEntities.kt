@@ -32,6 +32,10 @@ data class BatteryHistoryEntity(
     val temperatureC: Float?,
     val isCharging: Boolean,
     val statusLabel: String,
+    val chargeCounterMah: Int? = null,
+    val sourceName: String = "MEASURED",
+    val confidenceName: String = "MEDIUM",
+    val anomaliesSummary: String = "",
 )
 
 @Entity(tableName = "thermal_history")
