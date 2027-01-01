@@ -59,11 +59,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.domain.model.DeviceMonitorTab
 import com.example.domain.model.ThemeMode
 import com.example.ui.navigation.AppDestination
 import com.example.ui.screens.BatteryCareScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DeviceInfoScreen
+import com.example.ui.screens.DeviceMonitorScreen
 import com.example.ui.screens.DisplayDiagnosticsScreen
 import com.example.ui.screens.HardwareTestScreen
 import com.example.ui.screens.RepairAssistantScreen
@@ -81,10 +83,10 @@ import kotlinx.coroutines.launch
 @Composable
 fun PhoneCareRoot(viewModel: PhoneCareViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val monitorState by viewModel.deviceMonitorState.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val reports by viewModel.reports.collectAsStateWithLifecycle()
     val batteryHistoryDb by viewModel.batteryHistoryDb.collectAsStateWithLifecycle()
-    val surfaceScansDb by viewModel.surfaceScansDb.collectAsStateWithLifecycle()
 
     val darkTheme = when (preferences.themeMode) {
         ThemeMode.DARK -> true
@@ -318,22 +320,37 @@ fun PhoneCareRoot(viewModel: PhoneCareViewModel) {
                                             viewModel.selectReport(report)
                                             viewModel.navigateTo(AppDestination.REPORTS)
                                         },
+                                        onOpenStorageMonitor = {
+                                            viewModel.openDeviceMonitorTab(DeviceMonitorTab.STORAGE)
+                                        },
                                         modifier = contentModifier,
                                     )
                                     AppDestination.BATTERY_CARE -> BatteryCareScreen(
                                         state = state,
                                         preferences = preferences,
                                         historyDb = batteryHistoryDb,
-                                        surfaceScansDb = surfaceScansDb,
-                                        onSelectSurfaceMode = viewModel::setSurfaceScanMode,
-                                        onSelectSurfaceGridSize = viewModel::setSurfaceGridSize,
-                                        onStartOrRestartSurfaceScan = viewModel::startOrRestartSurfaceScan,
-                                        onPauseSurfaceScan = viewModel::pauseSurfaceScan,
-                                        onResumeSurfaceScan = viewModel::resumeSurfaceScan,
-                                        onStopSurfaceScan = viewModel::stopSurfaceScan,
-                                        onSelectSurfaceBlock = viewModel::selectSurfaceBlock,
-                                        onContinueSurfaceSession = viewModel::continueFromSurfaceSession,
-                                        onDeleteSurfaceScan = viewModel::deleteSurfaceScan,
+                                        onStartBatteryScan = viewModel::startRealBatteryScan,
+                                        onPauseBatteryScan = viewModel::pauseSectorScan,
+                                        onResumeBatteryScan = viewModel::resumeSectorScan,
+                                        onStopBatteryScan = { viewModel.stopSectorScan(saveSession = true) },
+                                        modifier = contentModifier,
+                                    )
+                                    AppDestination.DEVICE_MONITOR -> DeviceMonitorScreen(
+                                        appState = state,
+                                        monitorState = monitorState,
+                                        preferences = preferences,
+                                        onSelectTab = viewModel::setDeviceMonitorTab,
+                                        onSelectMode = viewModel::setMonitorMode,
+                                        onActiveChanged = viewModel::setDeviceMonitorActive,
+                                        onRefreshNow = viewModel::refreshDeviceMonitorNow,
+                                        onRunStorageBenchmark = viewModel::runStorageBenchmark,
+                                        onScanMemoryJunk = viewModel::scanMemoryJunk,
+                                        onScanStorageJunk = viewModel::scanStorageJunk,
+                                        onConfirmDeleteJunk = viewModel::confirmDeleteStorageJunk,
+                                        onRefreshApps = viewModel::refreshRunningApps,
+                                        onAppQueryChange = viewModel::setAppSearchQuery,
+                                        onAppSortChange = viewModel::setAppSortOrder,
+                                        onAppFilterChange = viewModel::setAppFilter,
                                         modifier = contentModifier,
                                     )
                                     AppDestination.STORAGE_HEALTH -> StorageHealthScreen(

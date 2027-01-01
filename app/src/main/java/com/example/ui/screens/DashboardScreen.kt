@@ -78,6 +78,7 @@ fun DashboardScreen(
     onNavigate: (AppDestination) -> Unit,
     onRunFullScan: () -> Unit,
     onOpenReport: (FullDiagnosticReport) -> Unit,
+    onOpenStorageMonitor: () -> Unit = { onNavigate(AppDestination.DEVICE_MONITOR) },
     modifier: Modifier = Modifier,
 ) {
     val semantic = PhoneCareColors.semantic
@@ -288,7 +289,7 @@ fun DashboardScreen(
                         subtitle = storage?.condition?.label ?: "Reading",
                         accent = storage?.let { storageConditionColor(it.condition) } ?: semantic.info,
                         icon = Icons.Outlined.Storage,
-                        onClick = { onNavigate(AppDestination.STORAGE_HEALTH) },
+                        onClick = onOpenStorageMonitor,
                         modifier = Modifier.weight(1f).testTag("tile_storage"),
                     )
                 }

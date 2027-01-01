@@ -14,8 +14,11 @@ import com.example.hardware.AndroidThermalProvider
 import com.example.hardware.BatteryHardwareProvider
 import com.example.hardware.BatteryMeasurementEngine
 import com.example.hardware.DeviceInfoProvider
+import com.example.hardware.DeviceMonitorEngine
+import com.example.hardware.GpuInfoProvider
 import com.example.hardware.HardwareTestController
 import com.example.hardware.PermissionManager
+import com.example.hardware.RunningAppsProvider
 import com.example.hardware.SensorHardwareProvider
 import com.example.hardware.StorageHardwareProvider
 import com.example.hardware.ThermalHardwareProvider
@@ -33,6 +36,9 @@ class AppContainer(context: Application) {
     val storageProvider: StorageHardwareProvider by lazy { AndroidStorageProvider(context) }
     val thermalProvider: ThermalHardwareProvider by lazy { AndroidThermalProvider(context) }
     val deviceInfoProvider: DeviceInfoProvider by lazy { AndroidDeviceInfoProvider(context) }
+    val gpuInfoProvider: GpuInfoProvider by lazy { GpuInfoProvider(context) }
+    val deviceMonitorEngine: DeviceMonitorEngine by lazy { DeviceMonitorEngine(context) }
+    val runningAppsProvider: RunningAppsProvider by lazy { RunningAppsProvider(context) }
     val sensorProvider: SensorHardwareProvider by lazy { AndroidSensorProvider(context) }
     val hardwareTestController: HardwareTestController by lazy { HardwareTestController(context) }
 }

@@ -11,6 +11,7 @@ import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Sensors
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.rounded.Assessment
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -51,6 +53,14 @@ enum class AppDestination(
         unselectedIcon = Icons.Outlined.BatteryChargingFull,
         section = "Power & Health",
     ),
+    DEVICE_MONITOR(
+        route = "device_monitor",
+        title = "Device Monitor",
+        shortTitle = "Device",
+        selectedIcon = Icons.Rounded.Speed,
+        unselectedIcon = Icons.Outlined.Speed,
+        section = "Overview",
+    ),
     STORAGE_HEALTH(
         route = "storage_health",
         title = "Storage Health",
@@ -70,7 +80,7 @@ enum class AppDestination(
     DEVICE_INFO(
         route = "device_info",
         title = "Device Info",
-        shortTitle = "Device",
+        shortTitle = "Specs",
         selectedIcon = Icons.Rounded.PhoneAndroid,
         unselectedIcon = Icons.Outlined.PhoneAndroid,
         section = "Diagnostics",
@@ -136,7 +146,7 @@ enum class AppDestination(
         val bottomBarItems = listOf(
             DASHBOARD,
             BATTERY_CARE,
-            STORAGE_HEALTH,
+            DEVICE_MONITOR,
             HARDWARE_TEST,
             REPAIR_ASSISTANT,
         )

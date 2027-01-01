@@ -11,4 +11,8 @@
     <string name="msg_storage_disclaimer">Android apps cannot directly read physical NAND flash wear levels or controller TBW endurance without manufacturer-specific system privileges.</string>
     <string name="msg_battery_calibration_disclaimer">Software cannot physically recalibrate lithium-ion cell hardware. These checks evaluate OS fuel-gauge reporting accuracy and voltage consistency safely.</string>
     <string name="msg_driver_disclaimer">Driver or kernel modifications require manufacturer-authorized system privileges. PhoneCareCheck provides read-only detection and safe settings shortcuts.</string>
+    <string name="msg_device_monitor_disclaimer">Sampling modes adjust monitoring refresh frequency only and never modify CPU, GPU, memory, or kernel settings. Unavailable counters reflect non-root Android restrictions.</string>
+    <string name="msg_usage_access_rationale">Grant optional Usage Access in Android Settings to inspect recent foreground usage times and per-app storage sizes. PhoneCareCheck never uses Accessibility Service or force-stops other apps.</string>
+    <string name="msg_safe_cleanup_policy">Only PhoneCareCheck\'s own cache and temporary files can be deleted after your confirmation. Personal files, media, downloads, and app databases are strictly protected.</string>
+    <string name="cd_app_icon">Application icon</string>
 </resources>

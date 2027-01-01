@@ -45,11 +45,19 @@ import com.example.domain.model.SensorLiveReading
 import com.example.domain.model.SensorSummary
 import com.example.domain.model.StorageBenchmarkResult
 import com.example.domain.model.StorageMetrics
+import com.example.domain.model.AppFilter
+import com.example.domain.model.AppSortOrder
+import com.example.domain.model.DeviceMonitorTab
+import com.example.domain.model.DeviceMonitorUiState
+import com.example.domain.model.MonitorMode
+import com.example.domain.model.StorageJunkItem
 import com.example.domain.model.SystemCheckItem
 import com.example.domain.model.TempUnit
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.ThermalTelemetry
+import com.example.hardware.SafeJunkScanner
 import com.example.ui.navigation.AppDestination
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,6 +68,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class PhoneCareUiState(
     val currentDestination: AppDestination = AppDestination.DASHBOARD,
@@ -158,9 +167,13 @@ class PhoneCareViewModel(
     private val _uiState = MutableStateFlow(PhoneCareUiState())
     val uiState: StateFlow<PhoneCareUiState> = _uiState.asStateFlow()
 
+    private val _deviceMonitorState = MutableStateFlow(DeviceMonitorUiState())
+    val deviceMonitorState: StateFlow<DeviceMonitorUiState> = _deviceMonitorState.asStateFlow()
+
     private var sensorJob: Job? = null
     private var micJob: Job? = null
     private var surfaceScanJob: Job? = null
+    private var deviceMonitorJob: Job? = null
     private var lastDbPersistMs = 0L
     private var cachedSectorObservations: List<SectorObservation> = emptyList()
     private var sectorSessionAccumulatedMs: Long = 0L
@@ -1017,6 +1030,176 @@ class PhoneCareViewModel(
         if (destination != AppDestination.HARDWARE_TEST) {
             stopMicrophoneTest()
         }
+        if (destination != AppDestination.DEVICE_MONITOR && destination != AppDestination.STORAGE_HEALTH) {
+            setDeviceMonitorActive(false)
+        }
+    }
+
+    fun openDeviceMonitorTab(tab: DeviceMonitorTab) {
+        _deviceMonitorState.update { it.copy(activeTab = tab) }
+        navigateTo(AppDestination.DEVICE_MONITOR)
+        if (tab == DeviceMonitorTab.PROCESSES) {
+            refreshRunningApps()
+        }
+    }
+
+    fun setDeviceMonitorTab(tab: DeviceMonitorTab) {
+        _deviceMonitorState.update { it.copy(activeTab = tab) }
+        if (tab == DeviceMonitorTab.PROCESSES && _deviceMonitorState.value.runningApps.isEmpty()) {
+            refreshRunningApps()
+        }
+    }
+
+    fun setMonitorMode(mode: MonitorMode) {
+        _deviceMonitorState.update { it.copy(mode = mode) }
+        if (_deviceMonitorState.value.isMonitoringActive) {
+            restartDeviceMonitorLoop()
+        }
+    }
+
+    fun setDeviceMonitorActive(active: Boolean) {
+        val prev = _deviceMonitorState.value.isMonitoringActive
+        if (prev == active) return
+        _deviceMonitorState.update { it.copy(isMonitoringActive = active) }
+        if (active) {
+            restartDeviceMonitorLoop()
+        } else {
+            deviceMonitorJob?.cancel()
+            deviceMonitorJob = null
+        }
+    }
+
+    private fun restartDeviceMonitorLoop() {
+        deviceMonitorJob?.cancel()
+        deviceMonitorJob = viewModelScope.launch {
+            while (isActive && _deviceMonitorState.value.isMonitoringActive) {
+                pollDeviceMonitorOnce(refreshVolumes = _deviceMonitorState.value.volumes.isEmpty())
+                delay(_deviceMonitorState.value.mode.intervalMs)
+            }
+        }
+    }
+
+    fun refreshDeviceMonitorNow() {
+        viewModelScope.launch {
+            _deviceMonitorState.update { it.copy(isRefreshing = true) }
+            pollDeviceMonitorOnce(refreshVolumes = true)
+            if (_deviceMonitorState.value.activeTab == DeviceMonitorTab.PROCESSES) {
+                refreshRunningApps()
+            }
+            _deviceMonitorState.update { it.copy(isRefreshing = false) }
+        }
+    }
+
+    private suspend fun pollDeviceMonitorOnce(refreshVolumes: Boolean = false) {
+        val current = _deviceMonitorState.value
+        val result = withContext(Dispatchers.IO) {
+            val cpu = container.deviceMonitorEngine.sampleCpu(current.cpu.usageHistory)
+            val gpu = container.gpuInfoProvider.readSnapshot(current.gpu.usageHistory)
+            val mem = container.deviceMonitorEngine.sampleMemory(current.memory.usageHistory)
+            val vols = if (refreshVolumes) container.deviceMonitorEngine.readStorageVolumes() else current.volumes
+            val storage = if (refreshVolumes) container.storageProvider.readMetrics() else _uiState.value.storage
+            val usageAccess = container.runningAppsProvider.hasUsageStatsAccess()
+            Triple(Triple(cpu, gpu, mem), Triple(vols, storage, usageAccess), System.currentTimeMillis())
+        }
+        val (tripleMetrics, tripleStorage, now) = result
+        _deviceMonitorState.update {
+            it.copy(
+                cpu = tripleMetrics.first,
+                gpu = tripleMetrics.second,
+                memory = tripleMetrics.third,
+                volumes = tripleStorage.first,
+                hasUsageAccess = tripleStorage.third,
+                lastUpdatedMs = now,
+            )
+        }
+        tripleStorage.second?.let { st ->
+            _uiState.update { it.copy(storage = st) }
+        }
+    }
+
+    fun scanMemoryJunk() {
+        if (_deviceMonitorState.value.isScanningMemoryJunk) return
+        viewModelScope.launch {
+            _deviceMonitorState.update { it.copy(isScanningMemoryJunk = true, lastCleanupMessage = null) }
+            val report = withContext(Dispatchers.IO) {
+                val mem = container.deviceMonitorEngine.sampleMemory(_deviceMonitorState.value.memory.usageHistory)
+                val ownCache = container.storageProvider.estimateOwnAppCacheBytes()
+                SafeJunkScanner.analyzeMemory(mem, ownCache)
+            }
+            _deviceMonitorState.update {
+                it.copy(
+                    isScanningMemoryJunk = false,
+                    memoryJunkReport = report,
+                )
+            }
+        }
+    }
+
+    fun scanStorageJunk() {
+        if (_deviceMonitorState.value.isScanningStorageJunk) return
+        viewModelScope.launch {
+            _deviceMonitorState.update { it.copy(isScanningStorageJunk = true, lastCleanupMessage = null) }
+            val report = SafeJunkScanner.scanStorageJunk(getApplication())
+            _deviceMonitorState.update {
+                it.copy(
+                    isScanningStorageJunk = false,
+                    storageJunkReport = report,
+                )
+            }
+        }
+    }
+
+    fun confirmDeleteStorageJunk(items: List<StorageJunkItem>) {
+        viewModelScope.launch {
+            val (deletedCount, freedBytes) = SafeJunkScanner.deleteConfirmedOwnFiles(getApplication(), items)
+            val updatedReport = SafeJunkScanner.scanStorageJunk(getApplication())
+            val updatedStorage = container.storageProvider.readMetrics()
+            val updatedVolumes = withContext(Dispatchers.IO) { container.deviceMonitorEngine.readStorageVolumes() }
+            _deviceMonitorState.update {
+                it.copy(
+                    storageJunkReport = updatedReport,
+                    volumes = updatedVolumes,
+                    lastCleanupMessage = if (deletedCount > 0) {
+                        "Removed $deletedCount PhoneCareCheck cache/temp item(s), freeing ${com.example.util.FormatUtils.formatBytes(freedBytes)}. Personal files were untouched."
+                    } else {
+                        "No removable items were deleted."
+                    },
+                )
+            }
+            _uiState.update { it.copy(storage = updatedStorage) }
+        }
+    }
+
+    fun refreshRunningApps() {
+        if (_deviceMonitorState.value.isLoadingApps) return
+        viewModelScope.launch {
+            _deviceMonitorState.update { it.copy(isLoadingApps = true) }
+            val (hasAccess, apps) = container.runningAppsProvider.loadApps()
+            _deviceMonitorState.update {
+                it.copy(
+                    isLoadingApps = false,
+                    hasUsageAccess = hasAccess,
+                    runningApps = apps,
+                )
+            }
+        }
+    }
+
+    fun setAppSearchQuery(query: String) {
+        _deviceMonitorState.update { it.copy(appSearchQuery = query) }
+    }
+
+    fun setAppSortOrder(sortOrder: AppSortOrder) {
+        _deviceMonitorState.update { it.copy(appSortOrder = sortOrder) }
+    }
+
+    fun setAppFilter(filter: AppFilter) {
+        _deviceMonitorState.update { it.copy(appFilter = filter) }
+    }
+
+    fun startRealBatteryScan() {
+        setSectorScanMode(SectorScanMode.STANDARD)
+        startSectorScan()
     }
 
     fun navigateBack(): Boolean {
@@ -1258,6 +1441,8 @@ class PhoneCareViewModel(
         super.onCleared()
         surfaceScanJob?.cancel()
         surfaceScanJob = null
+        deviceMonitorJob?.cancel()
+        deviceMonitorJob = null
         stopSensorObservation()
         stopMicrophoneTest()
         if (_uiState.value.isFlashlightOn) {

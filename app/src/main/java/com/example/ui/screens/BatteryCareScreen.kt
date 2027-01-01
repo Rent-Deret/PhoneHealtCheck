@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -34,9 +36,10 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.AppPreferences
 import com.example.data.local.BatteryHistoryEntity
+import com.example.domain.model.BatteryTelemetry
 import com.example.domain.model.DataSourceType
-import com.example.domain.model.SurfaceScanMode
-import com.example.domain.model.SurfaceScanSession
+import com.example.domain.model.SectorRunState
+import com.example.domain.model.SourceConfidence
 import com.example.ui.PhoneCareUiState
 import com.example.ui.components.DisclaimerBanner
 import com.example.ui.components.ExpandableMeasuredMetricRow
@@ -48,7 +51,6 @@ import com.example.ui.components.SourceConfidenceBadge
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TelemetryLineChart
 import com.example.ui.components.batteryHealthColor
-import com.example.domain.model.SourceConfidence
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.PhoneCareColors
 import com.example.util.FormatUtils
@@ -58,16 +60,10 @@ fun BatteryCareScreen(
     state: PhoneCareUiState,
     preferences: AppPreferences,
     historyDb: List<BatteryHistoryEntity>,
-    surfaceScansDb: List<SurfaceScanSession> = emptyList(),
-    onSelectSurfaceMode: (SurfaceScanMode) -> Unit = {},
-    onSelectSurfaceGridSize: (Int, Int) -> Unit = { _, _ -> },
-    onStartOrRestartSurfaceScan: () -> Unit = {},
-    onPauseSurfaceScan: () -> Unit = {},
-    onResumeSurfaceScan: () -> Unit = {},
-    onStopSurfaceScan: () -> Unit = {},
-    onSelectSurfaceBlock: (Int?) -> Unit = {},
-    onContinueSurfaceSession: (SurfaceScanSession) -> Unit = {},
-    onDeleteSurfaceScan: (Long) -> Unit = {},
+    onStartBatteryScan: () -> Unit = {},
+    onPauseBatteryScan: () -> Unit = {},
+    onResumeBatteryScan: () -> Unit = {},
+    onStopBatteryScan: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -277,11 +273,11 @@ fun BatteryCareScreen(
 
                 1 -> {
                     val cal = state.calibrationAnalysis
-                    val surface = state.surfaceSession
                     val chargingSamples = state.batterySamples.filter { it.isCharging }
                     val dischargingSamples = state.batterySamples.filter { !it.isCharging }
                     val avgChargeMa = chargingSamples.mapNotNull { it.currentMa }.takeIf { it.isNotEmpty() }?.average()?.toInt()
                     val avgDischargeMa = dischargingSamples.mapNotNull { it.currentMa }.takeIf { it.isNotEmpty() }?.average()?.toInt()
+                    val anomalies = state.batteryReport?.anomalies.orEmpty()
 
                     item {
                         DisclaimerBanner(text = stringResource(R.string.msg_battery_calibration_disclaimer))
@@ -337,34 +333,26 @@ fun BatteryCareScreen(
                         }
                     }
 
-                    // STAGE 2 — HDD-Style Battery Surface Scan
+                    // STAGE 2 — Real-Observation Battery Scan (no virtual block grid)
                     item {
                         CalibrationStageHeader(
                             stageNumber = 2,
-                            title = "Battery Surface Scan",
-                            subtitle = "Sequential ${surface.cols}×${surface.rows} virtual block analysis (${surface.totalBlocks} blocks)",
+                            title = "Battery Scan",
+                            subtitle = "Multi-sample telemetry observation using real Android APIs",
                             accent = semantic.cyanAccent,
                         )
                     }
                     item {
-                        BatterySurfaceScannerPanel(
-                            session = surface,
-                            selectedBlockId = state.selectedSurfaceBlockId,
-                            scanMessage = state.surfaceScanMessage,
-                            availableObservations = state.surfaceAvailableObservations.takeIf { it > 0 }
-                                ?: (state.sectorObservationCount + historyDb.size),
+                        BatteryScanPanel(
+                            state = state,
                             battery = battery,
+                            savedHistoryCount = historyDb.size,
                             preferences = preferences,
-                            savedSessions = surfaceScansDb,
-                            onSelectMode = onSelectSurfaceMode,
-                            onSelectGridSize = onSelectSurfaceGridSize,
-                            onStartOrRestart = onStartOrRestartSurfaceScan,
-                            onPause = onPauseSurfaceScan,
-                            onResume = onResumeSurfaceScan,
-                            onStop = onStopSurfaceScan,
-                            onSelectBlock = onSelectSurfaceBlock,
-                            onContinueSession = onContinueSurfaceSession,
-                            onDeleteSession = onDeleteSurfaceScan,
+                            anomalies = anomalies,
+                            onStart = onStartBatteryScan,
+                            onPause = onPauseBatteryScan,
+                            onResume = onResumeBatteryScan,
+                            onStop = onStopBatteryScan,
                         )
                     }
 
@@ -462,34 +450,34 @@ fun BatteryCareScreen(
 
                     // STAGE 5 — Final Diagnostic Report
                     item {
+                        val totalRealSamples = state.batterySamples.size + state.sectorObservationCount + historyDb.size
+                        val overallTone = when {
+                            anomalies.size >= 2 -> semantic.serious
+                            anomalies.isNotEmpty() -> semantic.warning
+                            totalRealSamples >= 3 -> semantic.healthy
+                            else -> semantic.unsupported
+                        }
                         CalibrationStageHeader(
                             stageNumber = 5,
                             title = "Final Diagnostic Report",
-                            subtitle = "Combined calibration & surface scan summary",
-                            accent = when {
-                                surface.severeBlocks > 0 -> semantic.critical
-                                surface.significantBlocks > 0 -> semantic.serious
-                                surface.minorBlocks > 0 -> semantic.minorAnomalyYellow
-                                else -> semantic.healthy
-                            },
+                            subtitle = "Combined calibration & real observation summary",
+                            accent = overallTone,
                         )
                     }
                     item {
-                        val evaluatedCount = surface.normalBlocks + surface.minorBlocks +
-                            surface.significantBlocks + surface.severeBlocks
+                        val totalRealSamples = state.batterySamples.size + state.sectorObservationCount + historyDb.size
+                        val healthCalc = state.batteryReport?.healthCalculation
                         val overallTone = when {
-                            surface.severeBlocks > 0 -> semantic.critical
-                            surface.significantBlocks > 0 -> semantic.serious
-                            surface.minorBlocks > 0 -> semantic.minorAnomalyYellow
-                            evaluatedCount > 0 -> semantic.healthy
+                            anomalies.size >= 2 -> semantic.serious
+                            anomalies.isNotEmpty() -> semantic.warning
+                            totalRealSamples >= 3 -> semantic.healthy
                             else -> semantic.unsupported
                         }
                         val verdictLabel = when {
-                            surface.severeBlocks > 0 -> "Severe Anomalies Found"
-                            surface.significantBlocks > 0 -> "Significant Anomalies Found"
-                            surface.minorBlocks > 0 -> "Minor Anomalies Found"
-                            evaluatedCount > 0 -> "No Anomalies in Scanned Data"
-                            else -> "Awaiting Real Observations"
+                            anomalies.size >= 2 -> "Multiple Anomalies"
+                            anomalies.isNotEmpty() -> "Anomaly Observed"
+                            totalRealSamples < 3 -> "Collecting More Samples"
+                            else -> "Stable Observations"
                         }
                         SectionCard(borderColor = overallTone.copy(alpha = 0.55f)) {
                             Row(
@@ -497,7 +485,7 @@ fun BatteryCareScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text("Calibration + Surface Summary", style = MaterialTheme.typography.titleMedium)
+                                Text("Battery Diagnostic Summary", style = MaterialTheme.typography.titleMedium)
                                 StatusPill(text = verdictLabel, color = overallTone)
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -506,32 +494,21 @@ fun BatteryCareScreen(
                                 cal?.let { "${it.accuracyScore}/100 (${it.consistencyLabel})" } ?: "Calculating…",
                             )
                             MetricReadoutRow(
-                                "Surface Grid Processed",
-                                "${surface.completedBlocks}/${surface.totalBlocks} (${"%.1f".format(surface.scanPercent)}%)",
+                                "Health Assessment",
+                                healthCalc?.displayStatus ?: battery.healthRating.label,
                             )
                             MetricReadoutRow(
-                                "Blocks With Sufficient Data",
-                                "$evaluatedCount of ${surface.totalBlocks}",
+                                "Real Samples (Session / Saved)",
+                                "${state.batterySamples.size} / ${state.sectorObservationCount + historyDb.size}",
                             )
                             MetricReadoutRow(
-                                "Normal / Minor / Sig. / Severe",
-                                "${surface.normalBlocks} / ${surface.minorBlocks} / ${surface.significantBlocks} / ${surface.severeBlocks}",
-                            )
-                            MetricReadoutRow(
-                                "Insufficient Data Blocks",
-                                "${surface.insufficientBlocks}",
-                                valueColor = semantic.surfaceInsufficient,
+                                "Anomalies Detected",
+                                if (anomalies.isEmpty()) "None in observed data" else "${anomalies.size} issue(s)",
+                                valueColor = if (anomalies.isEmpty()) semantic.healthy else semantic.warning,
                             )
                             Text(
-                                text = surface.summary.ifBlank {
-                                    "Run Stage 2 (Battery Surface Scan) across normal charge and discharge sessions to evaluate more blocks with real BatteryManager measurements."
-                                },
+                                text = "PhoneCareCheck aggregates multiple timestamped Android BatteryManager readings and never forces deep discharge to 0% or draws conclusions from a single sample.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = "PhoneCareCheck never forces deep discharge to 0% or overcharging to 100%, and never marks blocks healthy without sufficient valid readings.",
-                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -658,3 +635,175 @@ private fun CalibrationStageHeader(
         }
     }
 }
+
+@Composable
+private fun BatteryScanPanel(
+    state: PhoneCareUiState,
+    battery: BatteryTelemetry,
+    savedHistoryCount: Int,
+    preferences: AppPreferences,
+    anomalies: List<String>,
+    onStart: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onStop: () -> Unit,
+) {
+    val semantic = PhoneCareColors.semantic
+    val runState = state.sectorRunState
+    val isScanning = runState == SectorRunState.SCANNING
+    val isPaused = runState == SectorRunState.PAUSED
+    val samples = state.batterySamples
+    val minSoc = samples.minOfOrNull { it.percentage }
+    val maxSoc = samples.maxOfOrNull { it.percentage }
+    val voltages = samples.mapNotNull { it.voltageMv }
+    val currents = samples.mapNotNull { it.currentMa }
+    val temps = samples.mapNotNull { it.temperatureC }
+    val lastTimestamp = samples.lastOrNull()?.timestampMs ?: battery.timestampMs
+
+    val statusColor = when (runState) {
+        SectorRunState.SCANNING -> semantic.cyanAccent
+        SectorRunState.PAUSED -> semantic.warning
+        SectorRunState.COMPLETED -> semantic.healthy
+        SectorRunState.STOPPED, SectorRunState.IDLE -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    SectionCard(borderColor = if (isScanning) semantic.cyanAccent.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Real-Observation Battery Scan", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "Last updated: ${FormatUtils.formatTimeShort(lastTimestamp)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            StatusPill(
+                text = when (runState) {
+                    SectorRunState.SCANNING -> "Scanning"
+                    SectorRunState.PAUSED -> "Paused"
+                    SectorRunState.COMPLETED -> "Recorded"
+                    SectorRunState.STOPPED -> "Stopped"
+                    SectorRunState.IDLE -> "Idle"
+                },
+                color = statusColor,
+            )
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+        MetricReadoutRow(
+            label = "Session / Saved Observations",
+            value = "${samples.size} live · ${state.sectorObservationCount + savedHistoryCount} stored",
+            sourceBadge = DataSourceType.MEASURED,
+        )
+        MetricReadoutRow(
+            label = "Observed SoC Span",
+            value = if (minSoc != null && maxSoc != null) "$minSoc% – $maxSoc%" else "${battery.percentage}%",
+        )
+        MetricReadoutRow(
+            label = "Voltage Range",
+            value = if (voltages.isNotEmpty()) {
+                "${voltages.min().toInt()} – ${voltages.max().toInt()} mV"
+            } else "Unsupported / Unavailable",
+            sourceBadge = if (voltages.isNotEmpty()) DataSourceType.MEASURED else DataSourceType.UNSUPPORTED,
+        )
+        MetricReadoutRow(
+            label = "Current Range",
+            value = if (currents.isNotEmpty()) {
+                "${FormatUtils.formatCurrentMa(currents.min().toInt())} to ${FormatUtils.formatCurrentMa(currents.max().toInt())}"
+            } else "Unsupported / Unavailable",
+            sourceBadge = if (currents.isNotEmpty()) DataSourceType.MEASURED else DataSourceType.UNSUPPORTED,
+        )
+        MetricReadoutRow(
+            label = "Temperature Range",
+            value = if (temps.isNotEmpty()) {
+                "${FormatUtils.formatTemperature(temps.min(), preferences.tempUnit)} – ${FormatUtils.formatTemperature(temps.max(), preferences.tempUnit)}"
+            } else "Unsupported / Unavailable",
+            sourceBadge = if (temps.isNotEmpty()) DataSourceType.MEASURED else DataSourceType.UNSUPPORTED,
+        )
+        MetricReadoutRow(
+            label = "Elapsed Scan Time",
+            value = "${state.sectorScanElapsedMs / 1000L}s",
+        )
+
+        if (samples.size < 3) {
+            Text(
+                text = "Collecting multi-sample evidence (${samples.size}/3 minimum). A single measurement is never treated as a final battery diagnosis.",
+                style = MaterialTheme.typography.bodySmall,
+                color = semantic.warning,
+            )
+        }
+
+        if (anomalies.isNotEmpty()) {
+            anomalies.forEach { anomaly ->
+                Text(
+                    text = "• $anomaly",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = semantic.warning,
+                )
+            }
+        }
+
+        state.sectorScanMessage?.let { msg ->
+            Text(
+                text = msg,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            when {
+                isScanning -> {
+                    OutlinedButton(
+                        onClick = onPause,
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("battery_scan_pause_button"),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text("Pause")
+                    }
+                    Button(
+                        onClick = onStop,
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("battery_scan_stop_button"),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text("Stop & Save")
+                    }
+                }
+                isPaused -> {
+                    Button(
+                        onClick = onResume,
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("battery_scan_resume_button"),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text("Resume")
+                    }
+                    OutlinedButton(
+                        onClick = onStop,
+                        modifier = Modifier.weight(1f).height(48.dp).testTag("battery_scan_stop_button"),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text("Stop & Save")
+                    }
+                }
+                else -> {
+                    Button(
+                        onClick = onStart,
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("battery_scan_start_button"),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text("Start Battery Scan")
+                    }
+                }
+            }
+        }
+    }
+}
+
