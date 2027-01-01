@@ -145,4 +145,71 @@ class DeviceMonitorEngineTest {
         assertTrue(report.warnings.any { it.contains("NOT junk") })
         assertTrue(report.warnings.any { it.contains("cannot force-stop") })
     }
+
+    @Test
+    fun gpuFreqParser_normalizesHzKhzAndMhzAndRejectsInvalid() {
+        assertEquals(850L, GpuInfoProvider.parseGpuFreqMhz("850000000"))
+        assertEquals(650L, GpuInfoProvider.parseGpuFreqMhz("650000"))
+        assertEquals(500L, GpuInfoProvider.parseGpuFreqMhz("500 MHz"))
+        assertNull(GpuInfoProvider.parseGpuFreqMhz("0"))
+        assertNull(GpuInfoProvider.parseGpuFreqMhz("invalid"))
+        assertNull(GpuInfoProvider.parseGpuFreqMhz(""))
+    }
+
+    @Test
+    fun gpuInfoProvider_readsMaxFreqAndTracksHistoryAndCachesBlockedNodes() {
+        val root = tempFolder.newFolder("gpu_root")
+        val kgsl = File(root, "sys/class/kgsl/kgsl-3d0").apply { mkdirs() }
+        val curFreq = File(kgsl, "gpuclk").apply { writeText("400000000") }
+        val maxFreq = File(kgsl, "max_gpuclk").apply { writeText("800000000") }
+        val busyFile = File(kgsl, "gpu_busy_percentage").apply { writeText("35%") }
+
+        val provider = GpuInfoProvider(context = null, rootPrefix = root.absolutePath)
+        val snap1 = provider.readSnapshot()
+        assertEquals(400L, snap1.frequencyMhz)
+        assertEquals(800L, snap1.maxFrequencyMhz)
+        assertEquals(35f, snap1.utilizationPct!!, 0.01f)
+        assertEquals(listOf(400f), snap1.frequencyHistory)
+        assertTrue(snap1.metricsSupported)
+
+        // Second sample appends history and reads updated curFreq
+        curFreq.writeText("600000000")
+        val snap2 = provider.readSnapshot(
+            previousHistory = snap1.usageHistory,
+            previousFrequencyHistory = snap1.frequencyHistory,
+        )
+        assertEquals(600L, snap2.frequencyMhz)
+        assertEquals(800L, snap2.maxFrequencyMhz)
+        assertEquals(listOf(400f, 600f), snap2.frequencyHistory)
+
+        // Adding a previously missing temp node is skipped until forceReprobe = true
+        File(kgsl, "temp").apply { writeText("45000") }
+        val snapCached = provider.readSnapshot(
+            previousHistory = snap2.usageHistory,
+            previousFrequencyHistory = snap2.frequencyHistory,
+            forceReprobe = false,
+        )
+        assertNull(snapCached.temperatureC)
+
+        val snapReprobed = provider.readSnapshot(
+            previousHistory = snap2.usageHistory,
+            previousFrequencyHistory = snap2.frequencyHistory,
+            forceReprobe = true,
+        )
+        assertEquals(45.0f, snapReprobed.temperatureC!!, 0.01f)
+
+        // Clean check on unused files
+        assertTrue(maxFreq.exists() && busyFile.exists())
+    }
+
+    @Test
+    fun deviceMonitorTabs_areConsolidatedWithoutSeparateCpuGpuMemoryTabs() {
+        val labels = com.example.domain.model.DeviceMonitorTab.entries.map { it.label }
+        assertEquals(listOf("Monitor", "Storage", "Processes"), labels)
+        assertEquals(
+            com.example.domain.model.DeviceMonitorTab.MONITOR,
+            com.example.domain.model.DeviceMonitorUiState().activeTab,
+        )
+        assertEquals("CALCULATED", com.example.domain.model.DataSourceType.CALCULATED.label)
+    }
 }

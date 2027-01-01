@@ -174,6 +174,7 @@ class PhoneCareViewModel(
     private var micJob: Job? = null
     private var surfaceScanJob: Job? = null
     private var deviceMonitorJob: Job? = null
+    private var isDeviceMonitorPollInFlight = false
     private var lastDbPersistMs = 0L
     private var cachedSectorObservations: List<SectorObservation> = emptyList()
     private var sectorSessionAccumulatedMs: Long = 0L
@@ -1082,7 +1083,7 @@ class PhoneCareViewModel(
     fun refreshDeviceMonitorNow() {
         viewModelScope.launch {
             _deviceMonitorState.update { it.copy(isRefreshing = true) }
-            pollDeviceMonitorOnce(refreshVolumes = true)
+            pollDeviceMonitorOnce(refreshVolumes = true, forceReprobeGpu = true)
             if (_deviceMonitorState.value.activeTab == DeviceMonitorTab.PROCESSES) {
                 refreshRunningApps()
             }
@@ -1090,33 +1091,46 @@ class PhoneCareViewModel(
         }
     }
 
-    private suspend fun pollDeviceMonitorOnce(refreshVolumes: Boolean = false) {
-        val current = _deviceMonitorState.value
-        val result = withContext(Dispatchers.IO) {
-            val cpu = container.deviceMonitorEngine.sampleCpu(
-                previousHistory = current.cpu.usageHistory,
-                previousFrequencyHistory = current.cpu.frequencyHistory,
-            )
-            val gpu = container.gpuInfoProvider.readSnapshot(current.gpu.usageHistory)
-            val mem = container.deviceMonitorEngine.sampleMemory(current.memory.usageHistory)
-            val vols = if (refreshVolumes) container.deviceMonitorEngine.readStorageVolumes() else current.volumes
-            val storage = if (refreshVolumes) container.storageProvider.readMetrics() else _uiState.value.storage
-            val usageAccess = container.runningAppsProvider.hasUsageStatsAccess()
-            Triple(Triple(cpu, gpu, mem), Triple(vols, storage, usageAccess), System.currentTimeMillis())
-        }
-        val (tripleMetrics, tripleStorage, now) = result
-        _deviceMonitorState.update {
-            it.copy(
-                cpu = tripleMetrics.first,
-                gpu = tripleMetrics.second,
-                memory = tripleMetrics.third,
-                volumes = tripleStorage.first,
-                hasUsageAccess = tripleStorage.third,
-                lastUpdatedMs = now,
-            )
-        }
-        tripleStorage.second?.let { st ->
-            _uiState.update { it.copy(storage = st) }
+    private suspend fun pollDeviceMonitorOnce(
+        refreshVolumes: Boolean = false,
+        forceReprobeGpu: Boolean = false,
+    ) {
+        if (isDeviceMonitorPollInFlight) return
+        isDeviceMonitorPollInFlight = true
+        try {
+            val current = _deviceMonitorState.value
+            val result = withContext(Dispatchers.IO) {
+                val cpu = container.deviceMonitorEngine.sampleCpu(
+                    previousHistory = current.cpu.usageHistory,
+                    previousFrequencyHistory = current.cpu.frequencyHistory,
+                )
+                val gpu = container.gpuInfoProvider.readSnapshot(
+                    previousHistory = current.gpu.usageHistory,
+                    previousFrequencyHistory = current.gpu.frequencyHistory,
+                    forceReprobe = forceReprobeGpu,
+                )
+                val mem = container.deviceMonitorEngine.sampleMemory(current.memory.usageHistory)
+                val vols = if (refreshVolumes) container.deviceMonitorEngine.readStorageVolumes() else current.volumes
+                val storage = if (refreshVolumes) container.storageProvider.readMetrics() else _uiState.value.storage
+                val usageAccess = container.runningAppsProvider.hasUsageStatsAccess()
+                Triple(Triple(cpu, gpu, mem), Triple(vols, storage, usageAccess), System.currentTimeMillis())
+            }
+            val (tripleMetrics, tripleStorage, now) = result
+            _deviceMonitorState.update {
+                it.copy(
+                    cpu = tripleMetrics.first,
+                    gpu = tripleMetrics.second,
+                    memory = tripleMetrics.third,
+                    volumes = tripleStorage.first,
+                    hasUsageAccess = tripleStorage.third,
+                    lastUpdatedMs = now,
+                )
+            }
+            tripleStorage.second?.let { st ->
+                _uiState.update { it.copy(storage = st) }
+            }
+        } finally {
+            isDeviceMonitorPollInFlight = false
         }
     }
 
@@ -1124,8 +1138,14 @@ class PhoneCareViewModel(
         if (_deviceMonitorState.value.isScanningMemoryJunk) return
         viewModelScope.launch {
             _deviceMonitorState.update { it.copy(isScanningMemoryJunk = true, lastCleanupMessage = null) }
+            val cachedMem = _deviceMonitorState.value.memory
+            val isCacheFresh = cachedMem.totalBytes > 0L && (System.currentTimeMillis() - cachedMem.timestampMs) < 5_000L
             val report = withContext(Dispatchers.IO) {
-                val mem = container.deviceMonitorEngine.sampleMemory(_deviceMonitorState.value.memory.usageHistory)
+                val mem = if (isCacheFresh) {
+                    cachedMem
+                } else {
+                    container.deviceMonitorEngine.sampleMemory(cachedMem.usageHistory)
+                }
                 val ownCache = container.storageProvider.estimateOwnAppCacheBytes()
                 SafeJunkScanner.analyzeMemory(mem, ownCache)
             }

@@ -130,6 +130,7 @@ fun DataSourceBadge(source: DataSourceType, modifier: Modifier = Modifier) {
     val semantic = PhoneCareColors.semantic
     val color = when (source) {
         DataSourceType.MEASURED -> semantic.healthy
+        DataSourceType.CALCULATED -> semantic.info
         DataSourceType.MANUFACTURER_REPORTED -> semantic.cyanAccent
         DataSourceType.ESTIMATED -> semantic.warning
         DataSourceType.UNSUPPORTED -> semantic.unsupported

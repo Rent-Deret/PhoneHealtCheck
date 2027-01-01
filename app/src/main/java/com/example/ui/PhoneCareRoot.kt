@@ -340,7 +340,6 @@ fun PhoneCareRoot(viewModel: PhoneCareViewModel) {
                                         monitorState = monitorState,
                                         preferences = preferences,
                                         onSelectTab = viewModel::setDeviceMonitorTab,
-                                        onSelectMode = viewModel::setMonitorMode,
                                         onActiveChanged = viewModel::setDeviceMonitorActive,
                                         onRefreshNow = viewModel::refreshDeviceMonitorNow,
                                         onRunStorageBenchmark = viewModel::runStorageBenchmark,

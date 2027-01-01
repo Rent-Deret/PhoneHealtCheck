@@ -13,6 +13,7 @@ enum class TempUnit(val symbol: String) {
 
 enum class DataSourceType(val label: String) {
     MEASURED("MEASURED"),
+    CALCULATED("CALCULATED"),
     ESTIMATED("ESTIMATED"),
     MANUFACTURER_REPORTED("OEM REPORTED"),
     UNSUPPORTED("UNAVAILABLE"),

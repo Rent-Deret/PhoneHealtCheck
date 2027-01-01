@@ -21,7 +21,7 @@ import javax.microedition.khronos.egl.EGLSurface
  * - Clearly reports metricsSupported = false when kernel/SELinux restricts live utilization/temp nodes.
  */
 class GpuInfoProvider(
-    private val context: Context,
+    private val context: Context?,
     private val rootPrefix: String = "",
 ) {
     private data class CachedGpuIdentity(
@@ -35,26 +35,55 @@ class GpuInfoProvider(
     @Volatile
     private var cachedIdentity: CachedGpuIdentity? = null
 
-    fun readSnapshot(previousHistory: List<Float> = emptyList()): GpuMonitorSnapshot {
+    @Volatile
+    private var cachedMaxFreqMhz: Long? = null
+
+    @Volatile
+    private var blockedProbePaths: MutableSet<String> = mutableSetOf()
+
+    @Volatile
+    private var maxFreqChecked: Boolean = false
+
+    fun readSnapshot(
+        previousHistory: List<Float> = emptyList(),
+        previousFrequencyHistory: List<Float> = emptyList(),
+        forceReprobe: Boolean = false,
+    ): GpuMonitorSnapshot {
         val now = System.currentTimeMillis()
+        if (forceReprobe) {
+            blockedProbePaths = mutableSetOf()
+            maxFreqChecked = false
+            cachedMaxFreqMhz = null
+        }
         val identity = cachedIdentity ?: loadIdentity().also { cachedIdentity = it }
 
         val utilization = probeGpuUtilizationPct()
         val freqMhz = probeGpuFrequencyMhz()
+        val maxFreqMhz = if (!maxFreqChecked) {
+            maxFreqChecked = true
+            probeGpuMaxFrequencyMhz().also { cachedMaxFreqMhz = it }
+        } else {
+            cachedMaxFreqMhz
+        }
         val tempC = probeGpuTemperatureC()
         val memInfo = probeGpuMemoryText()
-        val supported = utilization != null || freqMhz != null || tempC != null
+        val supported = utilization != null || freqMhz != null || maxFreqMhz != null || tempC != null
 
         val nextHistory = if (utilization != null) {
             (previousHistory + utilization).takeLast(60)
         } else {
             previousHistory
         }
+        val nextFreqHistory = if (freqMhz != null) {
+            (previousFrequencyHistory + freqMhz.toFloat()).takeLast(60)
+        } else {
+            previousFrequencyHistory
+        }
 
         val limitation = when {
             utilization != null -> "Live GPU utilization read from kernel sysfs (read-only)."
             supported -> "Some GPU counters are exposed, but live utilization % is blocked by non-root SELinux permissions."
-            else -> "Metrics Unsupported: Non-root Android apps cannot read GPU utilization, clock, or thermal registers on this firmware. FPS is never used as utilization."
+            else -> "GPU utilization, clock, and thermal sysfs nodes are restricted on this firmware. FPS is never used as utilization."
         }
 
         return GpuMonitorSnapshot(
@@ -65,11 +94,13 @@ class GpuInfoProvider(
             vulkanSupport = identity.vulkanSupport,
             utilizationPct = utilization,
             frequencyMhz = freqMhz,
+            maxFrequencyMhz = maxFreqMhz,
             temperatureC = tempC,
             memoryInfo = memInfo,
             metricsSupported = supported,
             limitationNote = limitation,
             usageHistory = nextHistory,
+            frequencyHistory = nextFreqHistory,
             timestampMs = now,
         )
     }
@@ -150,8 +181,9 @@ class GpuInfoProvider(
     }
 
     private fun readVulkanSupport(): String {
+        val ctx = context ?: return "Unavailable"
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return "Not Supported (< API 24)"
-        val pm = context.packageManager
+        val pm = ctx.packageManager ?: return "Unavailable"
         val hasLevel = pm.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL)
         if (!hasLevel) return "Not Reported"
         val versionFeature = pm.systemAvailableFeatures
@@ -199,14 +231,22 @@ class GpuInfoProvider(
             "/sys/class/misc/mali0/device/devfreq/cur_freq",
         )
         for (path in candidates) {
-            val raw = readFileSafe(path)?.split(Regex("\\s+"))?.firstOrNull() ?: continue
-            val value = raw.toLongOrNull() ?: continue
-            if (value <= 0L) continue
-            return when {
-                value >= 100_000_000L -> value / 1_000_000L // Hz -> MHz
-                value >= 100_000L -> value / 1_000L         // kHz -> MHz
-                else -> value                               // already MHz
-            }
+            val raw = readFileSafe(path) ?: continue
+            parseGpuFreqMhz(raw)?.let { return it }
+        }
+        return null
+    }
+
+    private fun probeGpuMaxFrequencyMhz(): Long? {
+        val candidates = listOf(
+            "/sys/class/kgsl/kgsl-3d0/max_gpuclk",
+            "/sys/class/kgsl/kgsl-3d0/devfreq/max_freq",
+            "/sys/kernel/gpu/gpu_max_clock",
+            "/sys/class/misc/mali0/device/devfreq/max_freq",
+        )
+        for (path in candidates) {
+            val raw = readFileSafe(path) ?: continue
+            parseGpuFreqMhz(raw)?.let { return it }
         }
         return null
     }
@@ -236,14 +276,30 @@ class GpuInfoProvider(
     }
 
     private fun readFileSafe(path: String): String? {
+        if (path in blockedProbePaths) return null
         val file = if (rootPrefix.isEmpty()) File(path) else File(rootPrefix, path.removePrefix("/"))
-        return runCatching {
+        val value = runCatching {
             if (!file.exists() || !file.canRead()) return@runCatching null
             file.readText().trim().takeIf { it.isNotEmpty() }
         }.getOrNull()
+        if (value == null) {
+            blockedProbePaths.add(path)
+        }
+        return value
     }
 
     companion object {
+        fun parseGpuFreqMhz(raw: String): Long? {
+            val token = raw.trim().split(Regex("\\s+")).firstOrNull() ?: return null
+            val value = token.toLongOrNull() ?: return null
+            if (value <= 0L) return null
+            return when {
+                value >= 100_000_000L -> value / 1_000_000L // Hz -> MHz
+                value >= 100_000L -> value / 1_000L         // kHz -> MHz
+                else -> value                               // already MHz
+            }
+        }
+
         fun classifyArchitecture(renderer: String, vendor: String): String {
             val combined = "$vendor $renderer".lowercase()
             return when {

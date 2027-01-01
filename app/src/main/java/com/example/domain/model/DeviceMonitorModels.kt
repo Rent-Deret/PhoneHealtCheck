@@ -7,10 +7,7 @@ enum class MonitorMode(val label: String, val intervalMs: Long, val summary: Str
 }
 
 enum class DeviceMonitorTab(val label: String) {
-    OVERVIEW("Overview"),
-    CPU("CPU"),
-    GPU("GPU"),
-    MEMORY("Memory"),
+    MONITOR("Monitor"),
     STORAGE("Storage"),
     PROCESSES("Processes"),
 }
@@ -66,11 +63,13 @@ data class GpuMonitorSnapshot(
     val vulkanSupport: String = "Unavailable",
     val utilizationPct: Float? = null,
     val frequencyMhz: Long? = null,
+    val maxFrequencyMhz: Long? = null,
     val temperatureC: Float? = null,
     val memoryInfo: String? = null,
     val metricsSupported: Boolean = false,
     val limitationNote: String = "GPU utilization counters are restricted by kernel/SELinux permissions on most non-rooted Android devices.",
     val usageHistory: List<Float> = emptyList(),
+    val frequencyHistory: List<Float> = emptyList(),
     val timestampMs: Long = System.currentTimeMillis(),
 )
 
@@ -156,7 +155,7 @@ data class AppProcessEntry(
 )
 
 data class DeviceMonitorUiState(
-    val activeTab: DeviceMonitorTab = DeviceMonitorTab.OVERVIEW,
+    val activeTab: DeviceMonitorTab = DeviceMonitorTab.MONITOR,
     val mode: MonitorMode = MonitorMode.BALANCED,
     val isMonitoringActive: Boolean = false,
     val isRefreshing: Boolean = false,
