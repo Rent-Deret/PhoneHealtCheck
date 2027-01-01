@@ -28,7 +28,7 @@ import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -176,29 +176,37 @@ fun DashboardScreen(
                     ) {
                         Button(
                             onClick = onRunFullScan,
-                            enabled = !state.isScanning,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
-                                .testTag("dashboard_run_scan_button"),
+                                .height(54.dp)
+                                .testTag("dashboard_smart_scan_button"),
                             shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = semantic.cyanAccent,
                                 contentColor = Color(0xFF00252A),
                             ),
                         ) {
-                            if (state.isScanning) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color(0xFF00252A),
+                            Icon(
+                                imageVector = Icons.Rounded.CleaningServices,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(horizontalAlignment = Alignment.Start) {
+                                Text(
+                                    text = "Smart Scan",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                Spacer(Modifier.width(8.dp))
-                                Text("Scanning…", style = MaterialTheme.typography.labelLarge)
-                            } else {
-                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Run Full Diagnostic", style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    text = "Scan junk files and analyze storage",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF00252A).copy(alpha = 0.78f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
 
@@ -206,7 +214,7 @@ fun DashboardScreen(
                             onClick = { onNavigate(AppDestination.DEVICE_INFO) },
                             shape = RoundedCornerShape(14.dp),
                             color = Color.White.copy(alpha = 0.14f),
-                            modifier = Modifier.height(48.dp).testTag("dashboard_device_specs_button"),
+                            modifier = Modifier.height(54.dp).testTag("dashboard_device_specs_button"),
                         ) {
                             Box(
                                 modifier = Modifier.padding(horizontal = 14.dp),
@@ -410,7 +418,7 @@ fun DashboardScreen(
                 }
                 if (latestReport == null) {
                     Text(
-                        text = "No saved reports yet. Tap \"Run Full Diagnostic\" above to generate and store your first device health report locally.",
+                        text = "No saved reports yet. Open Reports to generate and store your first device health report locally.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

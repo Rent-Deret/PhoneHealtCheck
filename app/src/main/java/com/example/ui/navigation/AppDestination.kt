@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.DeviceThermostat
 import androidx.compose.material.icons.outlined.DisplaySettings
@@ -17,6 +18,7 @@ import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.rounded.Assessment
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DeviceThermostat
 import androidx.compose.material.icons.rounded.DisplaySettings
@@ -67,6 +69,14 @@ enum class AppDestination(
         shortTitle = "Storage",
         selectedIcon = Icons.Rounded.Storage,
         unselectedIcon = Icons.Outlined.Storage,
+        section = "Power & Health",
+    ),
+    SMART_CLEANER(
+        route = "smart_cleaner",
+        title = "Smart Scan",
+        shortTitle = "Scan",
+        selectedIcon = Icons.Rounded.CleaningServices,
+        unselectedIcon = Icons.Outlined.CleaningServices,
         section = "Power & Health",
     ),
     TEMPERATURE(

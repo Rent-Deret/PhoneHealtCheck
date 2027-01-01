@@ -39,6 +39,9 @@ class AppContainer(context: Application) {
     val gpuInfoProvider: GpuInfoProvider by lazy { GpuInfoProvider(context) }
     val deviceMonitorEngine: DeviceMonitorEngine by lazy { DeviceMonitorEngine(context) }
     val runningAppsProvider: RunningAppsProvider by lazy { RunningAppsProvider(context) }
+    val smartStorageCleanerEngine: com.example.hardware.SmartStorageCleanerEngine by lazy {
+        com.example.hardware.SmartStorageCleanerEngine()
+    }
     val sensorProvider: SensorHardwareProvider by lazy { AndroidSensorProvider(context) }
     val hardwareTestController: HardwareTestController by lazy { HardwareTestController(context) }
 }

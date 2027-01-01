@@ -72,6 +72,11 @@ import com.example.ui.screens.RepairAssistantScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SensorTestScreen
 import com.example.ui.screens.SettingsScreen
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import android.content.Intent
+import com.example.ui.screens.SmartCleanerScreen
 import com.example.ui.screens.StorageHealthScreen
 import com.example.ui.screens.SystemDiagnosticsScreen
 import com.example.ui.screens.TemperatureScreen
@@ -84,9 +89,25 @@ import kotlinx.coroutines.launch
 fun PhoneCareRoot(viewModel: PhoneCareViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val monitorState by viewModel.deviceMonitorState.collectAsStateWithLifecycle()
+    val smartCleanerState by viewModel.smartCleanerState.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val reports by viewModel.reports.collectAsStateWithLifecycle()
     val batteryHistoryDb by viewModel.batteryHistoryDb.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val safFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+            val label = uri.lastPathSegment?.substringAfterLast(':')?.ifBlank { "Selected Folder" } ?: "Selected Folder"
+            viewModel.setSmartCleanerSafFolder(uri.toString(), label)
+        }
+    }
 
     val darkTheme = when (preferences.themeMode) {
         ThemeMode.DARK -> true
@@ -314,7 +335,7 @@ fun PhoneCareRoot(viewModel: PhoneCareViewModel) {
                                         latestReport = reports.firstOrNull(),
                                         onNavigate = viewModel::navigateTo,
                                         onRunFullScan = {
-                                            viewModel.runFullDiagnosticScan()
+                                            viewModel.openSmartScanner(autoStart = true)
                                         },
                                         onOpenReport = { report ->
                                             viewModel.selectReport(report)
@@ -356,6 +377,20 @@ fun PhoneCareRoot(viewModel: PhoneCareViewModel) {
                                         state = state,
                                         onRunBenchmark = viewModel::runStorageBenchmark,
                                         onRefresh = viewModel::refreshNow,
+                                        modifier = contentModifier,
+                                    )
+                                    AppDestination.SMART_CLEANER -> SmartCleanerScreen(
+                                        state = smartCleanerState,
+                                        onStartScan = viewModel::startSmartScan,
+                                        onCancelScan = viewModel::cancelSmartScan,
+                                        onPickSafFolder = { safFolderLauncher.launch(null) },
+                                        onClearSafFolder = { viewModel.setSmartCleanerSafFolder(null, null) },
+                                        onToggleEntry = viewModel::toggleSmartScanSelection,
+                                        onSelectAllSafe = viewModel::selectAllSafeSmartScanItems,
+                                        onClearSelection = viewModel::clearSmartScanSelection,
+                                        onOpenCleanupPreview = { viewModel.setShowSmartCleanupPreview(true) },
+                                        onDismissCleanupPreview = { viewModel.setShowSmartCleanupPreview(false) },
+                                        onConfirmCleanup = viewModel::confirmSmartCleanup,
                                         modifier = contentModifier,
                                     )
                                     AppDestination.TEMPERATURE -> TemperatureScreen(

@@ -50,6 +50,9 @@ import com.example.domain.model.AppSortOrder
 import com.example.domain.model.DeviceMonitorTab
 import com.example.domain.model.DeviceMonitorUiState
 import com.example.domain.model.MonitorMode
+import com.example.domain.model.CleanupSafetyTier
+import com.example.domain.model.SmartCleanerUiState
+import com.example.domain.model.SmartScanStage
 import com.example.domain.model.StorageJunkItem
 import com.example.domain.model.SystemCheckItem
 import com.example.domain.model.TempUnit
@@ -57,6 +60,7 @@ import com.example.domain.model.ThemeMode
 import com.example.domain.model.ThermalTelemetry
 import com.example.hardware.SafeJunkScanner
 import com.example.ui.navigation.AppDestination
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -170,10 +174,14 @@ class PhoneCareViewModel(
     private val _deviceMonitorState = MutableStateFlow(DeviceMonitorUiState())
     val deviceMonitorState: StateFlow<DeviceMonitorUiState> = _deviceMonitorState.asStateFlow()
 
+    private val _smartCleanerState = MutableStateFlow(SmartCleanerUiState())
+    val smartCleanerState: StateFlow<SmartCleanerUiState> = _smartCleanerState.asStateFlow()
+
     private var sensorJob: Job? = null
     private var micJob: Job? = null
     private var surfaceScanJob: Job? = null
     private var deviceMonitorJob: Job? = null
+    private var smartScanJob: Job? = null
     private var isDeviceMonitorPollInFlight = false
     private var lastDbPersistMs = 0L
     private var cachedSectorObservations: List<SectorObservation> = emptyList()
@@ -1242,6 +1250,171 @@ class PhoneCareViewModel(
         return true
     }
 
+    fun openSmartScanner(autoStart: Boolean = true) {
+        navigateTo(AppDestination.SMART_CLEANER)
+        if (autoStart && !_smartCleanerState.value.isScanning && _smartCleanerState.value.result == null) {
+            startSmartScan()
+        }
+    }
+
+    fun setSmartCleanerSafFolder(uriString: String?, label: String?) {
+        _smartCleanerState.update {
+            it.copy(
+                safTreeUri = uriString,
+                safFolderLabel = label,
+                errorMessage = null,
+            )
+        }
+        if (uriString != null && !_smartCleanerState.value.isScanning) {
+            startSmartScan()
+        }
+    }
+
+    fun startSmartScan() {
+        smartScanJob?.cancel()
+        val safUri = _smartCleanerState.value.safTreeUri
+        val safLabel = _smartCleanerState.value.safFolderLabel
+        _smartCleanerState.update {
+            it.copy(
+                isScanning = true,
+                stage = SmartScanStage.INITIALIZING,
+                progressFraction = 0.04f,
+                inspectedFileCount = 0,
+                potentialJunkBytes = 0L,
+                statusMessage = "Initializing scanner…",
+                selectedIds = emptySet(),
+                showCleanupPreview = false,
+                lastCleanupResult = null,
+                errorMessage = null,
+            )
+        }
+        smartScanJob = viewModelScope.launch {
+            try {
+                val result = container.smartStorageCleanerEngine.scan(
+                    context = getApplication(),
+                    safTreeUri = safUri,
+                    safFolderLabel = safLabel,
+                    onProgress = { progress ->
+                        _smartCleanerState.update {
+                            it.copy(
+                                stage = progress.stage,
+                                progressFraction = progress.progressFraction,
+                                inspectedFileCount = progress.inspectedFileCount,
+                                potentialJunkBytes = progress.potentialJunkBytes,
+                                statusMessage = progress.statusMessage,
+                            )
+                        }
+                    },
+                )
+                // Only auto-select strictly safe app-owned cache/junk? Wait: let user confirm explicitly;
+                // pre-select ZERO personal/manual items. Pre-selecting only app-owned SAFE_CLEANUP items keeps cleanup 1-tap-previewable safely.
+                val safePreselected = result.entries
+                    .filter { it.canDelete && it.isAppOwnedCache && it.safetyTier == CleanupSafetyTier.SAFE_CLEANUP }
+                    .map { it.id }
+                    .toSet()
+                _smartCleanerState.update {
+                    it.copy(
+                        isScanning = false,
+                        progressFraction = 1f,
+                        result = result,
+                        selectedIds = safePreselected,
+                        statusMessage = "Scan complete — ${result.inspectedFileCount} file(s) inspected.",
+                    )
+                }
+            } catch (_: CancellationException) {
+                _smartCleanerState.update {
+                    it.copy(
+                        isScanning = false,
+                        statusMessage = "Scan cancelled.",
+                    )
+                }
+            } catch (e: Exception) {
+                _smartCleanerState.update {
+                    it.copy(
+                        isScanning = false,
+                        errorMessage = "Scan interrupted: ${e.message ?: "Unable to read storage."}",
+                        statusMessage = "Scan failed.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelSmartScan() {
+        smartScanJob?.cancel()
+        smartScanJob = null
+        _smartCleanerState.update {
+            it.copy(
+                isScanning = false,
+                statusMessage = "Scan cancelled.",
+            )
+        }
+    }
+
+    fun toggleSmartScanSelection(entryId: String) {
+        val entry = _smartCleanerState.value.result?.entries?.firstOrNull { it.id == entryId } ?: return
+        if (!entry.canDelete || entry.isProtected) return
+        _smartCleanerState.update { state ->
+            val next = if (entryId in state.selectedIds) {
+                state.selectedIds - entryId
+            } else {
+                state.selectedIds + entryId
+            }
+            state.copy(selectedIds = next)
+        }
+    }
+
+    fun selectAllSafeSmartScanItems() {
+        val safeIds = _smartCleanerState.value.result?.entries
+            ?.filter { it.canDelete && it.safetyTier == CleanupSafetyTier.SAFE_CLEANUP }
+            ?.map { it.id }
+            ?.toSet()
+            .orEmpty()
+        _smartCleanerState.update { it.copy(selectedIds = safeIds) }
+    }
+
+    fun clearSmartScanSelection() {
+        _smartCleanerState.update { it.copy(selectedIds = emptySet()) }
+    }
+
+    fun setShowSmartCleanupPreview(show: Boolean) {
+        _smartCleanerState.update { it.copy(showCleanupPreview = show) }
+    }
+
+    fun confirmSmartCleanup() {
+        val snapshot = _smartCleanerState.value
+        val result = snapshot.result ?: return
+        val selectedEntries = result.entries.filter { it.id in snapshot.selectedIds && it.canDelete }
+        if (selectedEntries.isEmpty() || snapshot.isDeleting) {
+            _smartCleanerState.update { it.copy(showCleanupPreview = false) }
+            return
+        }
+        viewModelScope.launch {
+            _smartCleanerState.update { it.copy(isDeleting = true, showCleanupPreview = false, errorMessage = null) }
+            val cleanupOutcome = container.smartStorageCleanerEngine.deleteSelectedEntries(
+                context = getApplication(),
+                selectedEntries = selectedEntries,
+            )
+            // Refresh Home & Storage Monitor storage metrics right after cleanup
+            val updatedStorage = container.storageProvider.readMetrics()
+            val updatedVolumes = withContext(Dispatchers.IO) {
+                container.deviceMonitorEngine.readStorageVolumes()
+            }
+            _uiState.update { it.copy(storage = updatedStorage) }
+            _deviceMonitorState.update { it.copy(volumes = updatedVolumes) }
+            _smartCleanerState.update {
+                it.copy(
+                    isDeleting = false,
+                    lastCleanupResult = cleanupOutcome,
+                    selectedIds = emptySet(),
+                )
+            }
+            // Rescan to reflect actual remaining files honestly
+            startSmartScan()
+            _smartCleanerState.update { it.copy(lastCleanupResult = cleanupOutcome) }
+        }
+    }
+
     fun runFullDiagnosticScan() {
         if (_uiState.value.isScanning) return
         viewModelScope.launch {
@@ -1466,6 +1639,8 @@ class PhoneCareViewModel(
         surfaceScanJob = null
         deviceMonitorJob?.cancel()
         deviceMonitorJob = null
+        smartScanJob?.cancel()
+        smartScanJob = null
         stopSensorObservation()
         stopMicrophoneTest()
         if (_uiState.value.isFlashlightOn) {
